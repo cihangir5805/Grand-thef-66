@@ -1,48 +1,54 @@
-name: Build and Release APK / PWA Bundle
+name: Build Android APK
 
 on:
   push:
-    branches: [ main, master, "ai-studio-*" ]
-  pull_request:
-    branches: [ main, master ]
+    branches: [main, master]
   workflow_dispatch:
 
-jobs:
-  build-and-release:
-    runs-on: ubuntu-latest
+permissions:
+  contents: read
 
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: 'npm'
+          cache: npm
 
-      - name: Install Dependencies
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Build Application
+      - name: Build web game
         run: npm run build
 
-      - name: Install zip utility
-        run: sudo apt-get update && sudo apt-get install -y zip
+      - name: Add Android platform
+        run: npx cap add android
 
-      - name: Archive Production Build (PWA / Web App)
-        uses: actions/upload-artifact@v4
-        with:
-          name: mehmet-tez-patronlari-pwa-dist
-          path: dist/
+      - name: Sync game into Android project
+        run: npx cap sync android
 
-      - name: Create Release PWA Zip Archive
+      - name: Build debug APK
+        working-directory: android
         run: |
-          cd dist
-          zip -r ../mehmet-tez-patronlari-release.zip .
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
 
-      - name: Upload Release Archive
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: android-pwa-apk-bundle
-          path: mehmet-tez-patronlari-release.zip
+          name: grand-thef-66-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
