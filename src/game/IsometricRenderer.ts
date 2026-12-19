@@ -1199,6 +1199,8 @@ function drawIsoVehicle(
     v.type === 'yamaha_r7' ||
     v.type === 'yamaha_r6';
   const isDump = v.type === 'damperli_kamyon';
+  const isBus = v.type === 'mercedes_travego';
+  const isTrailer = v.type === 'romork' || Boolean(v.isTrailer);
   const isExcavator = v.type === 'ekskavator';
   const isHarvester = v.type === 'nh_590' || v.type === 'nh_5080';
   const isTractor =
@@ -1208,36 +1210,44 @@ function drawIsoVehicle(
     v.type === 'mf_5s' ||
     v.type === 'nh_t110' ||
     v.type === 'nh_t55';
-  const length = isHarvester
-    ? 44
-    : isDump
-      ? 52
-      : isExcavator
-        ? 34
-        : isTractor
-          ? 32
-          : v.type === 'van'
-            ? 42
-            : isTwoWheeler
-              ? 24
-              : v.type === 'forklift'
-                ? 28
-                : 36;
-  const width = isHarvester
-    ? 26
-    : isDump
-      ? 23
-      : isExcavator
-        ? 22
-        : isTractor
-          ? 20
-          : v.type === 'van'
-            ? 21
-            : isTwoWheeler
-              ? 8
-              : v.type === 'forklift'
-                ? 16
-                : 18;
+  const length = isBus
+    ? 76
+    : isHarvester
+      ? 44
+      : isDump
+        ? 52
+        : isTrailer
+          ? 40
+          : isExcavator
+            ? 34
+            : isTractor
+              ? 32
+              : v.type === 'van'
+                ? 42
+                : isTwoWheeler
+                  ? 24
+                  : v.type === 'forklift'
+                    ? 28
+                    : 36;
+  const width = isBus
+    ? 24
+    : isHarvester
+      ? 26
+      : isDump
+        ? 23
+        : isTrailer
+          ? 21
+          : isExcavator
+            ? 22
+            : isTractor
+              ? 20
+              : v.type === 'van'
+                ? 21
+                : isTwoWheeler
+                  ? 8
+                  : v.type === 'forklift'
+                    ? 16
+                    : 18;
 
   ctx.save();
   ctx.translate(pos.ix, pos.iy - lift);
@@ -1267,6 +1277,13 @@ function drawIsoVehicle(
     ctx.fillStyle = '#94A3B8';
     ctx.fillRect(length * 0.5, -width * 0.35, 10, 2.5);
     ctx.fillRect(length * 0.5, width * 0.35 - 2.5, 10, 2.5);
+  } else if (isBus) {
+    // Luxury coach windshield + twin roof AC units + side glass border
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(length * 0.42, -width * 0.44, 6, width * 0.88);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(8, -width * 0.24, 12, width * 0.48);
+    ctx.fillRect(-20, -width * 0.24, 14, width * 0.48);
   } else if (isDump) {
     // Steel dump bed + cab windshield + optional loaded brown soil mound
     ctx.fillStyle = '#334155';

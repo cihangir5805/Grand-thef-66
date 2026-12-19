@@ -37,7 +37,9 @@ export type VehicleId =
   | 'nh_t110'
   | 'nh_t55'
   | 'nh_590'
-  | 'nh_5080';
+  | 'nh_5080'
+  | 'romork'
+  | 'mercedes_travego';
 
 export type VehicleClass =
   | 'car'
@@ -72,7 +74,8 @@ export type AircraftId =
   | 'plane_f35'
   | 'plane_kaan'
   | 'plane_hurkus'
-  | 'plane_f16';
+  | 'plane_f16'
+  | 'plane_beluga';
 
 export type AircraftRigClass =
   | 'prop'
@@ -237,7 +240,7 @@ export interface VehicleDefinition {
   colorSecondary: string;
   description: string;
   showroomVisible?: boolean;
-  bodyStyle?: 'sedan' | 'coupe' | 'suv' | 'hatchback' | 'superbike' | 'classic' | 'tractor' | 'harvester';
+  bodyStyle?: 'sedan' | 'coupe' | 'suv' | 'hatchback' | 'superbike' | 'classic' | 'tractor' | 'harvester' | 'trailer' | 'bus';
   rentPrice?: number;
   farmMachine?: boolean;
   horsePower?: number;
@@ -577,7 +580,11 @@ export interface WorldVehicle {
   laneDir?: number;
   roadAxis?: 'x' | 'y';
   hasCargo?: boolean;
-  cargoType?: 'none' | 'farm_soil' | 'aggregate' | 'food_order';
+  cargoType?: 'none' | 'farm_soil' | 'aggregate' | 'food_order' | 'soil' | 'beluga_cargo';
+  isTrailer?: boolean;
+  attachedTrailerId?: string | null;
+  trailerParentId?: string | null;
+  fieldMode?: 'plow' | 'sow';
   bodyKit?: number;
 }
 

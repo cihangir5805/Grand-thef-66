@@ -211,7 +211,10 @@ export class ThreeWorldController {
   private interiorPlayerRig: CharacterRig;
   private interiorRoleId = '';
 
-  private vehicleRigs: Map<string, { rig: VehicleRig; color: string; type: string }> = new Map();
+  private vehicleRigs: Map<
+    string,
+    { rig: VehicleRig; color: string; type: string; gearProgress?: number }
+  > = new Map();
   private pedRigs: Map<string, CharacterRig> = new Map();
   private workplaceNpcRigs: Map<string, { rig: CharacterRig; tag: THREE.Sprite }> = new Map();
   private animalRigs: Map<string, AnimalRig> = new Map();
@@ -693,6 +696,22 @@ export class ThreeWorldController {
     ppPad.position.set(POWER_PLANT_BOUNDS.centerX, 0.35, POWER_PLANT_BOUNDS.centerY);
     ppPad.receiveShadow = true;
     this.cityGroup.add(ppPad);
+
+    // Yenişehir Port BelugaXL Oversized Cargo Drop Pad
+    const belugaPad = new THREE.Mesh(
+      new THREE.PlaneGeometry(175, 175),
+      new THREE.MeshStandardMaterial({ color: 0x0c4a6e, roughness: 0.78 })
+    );
+    belugaPad.rotation.x = -Math.PI * 0.5;
+    belugaPad.position.set(5560, 0.36, 5140);
+    belugaPad.receiveShadow = true;
+    const belugaRing = new THREE.Mesh(
+      new THREE.RingGeometry(52, 62, 24),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+    );
+    belugaRing.rotation.x = -Math.PI * 0.5;
+    belugaRing.position.set(5560, 0.5, 5140);
+    this.cityGroup.add(belugaPad, belugaRing);
 
     // Yenişehir Agricultural Fields (Golden Wheat & Green Crop Furrows)
     const wheatMat = new THREE.MeshStandardMaterial({ color: 0xd4a017, roughness: 0.94 });
@@ -1417,7 +1436,7 @@ export class ThreeWorldController {
         this.windsockPivot.rotation.y = Math.sin(state.timeSec * 1.6) * 0.18 + 0.35;
       }
       if (this.sehitlikFlagPivot) {
-        this.sehitlikFlagPivot.rotation.y = Math.sin(state.timeSec * 1.9) * 0.22 + 0.15;
+        this.sehitlikFlagPivot.rotation.y = Math.sin(state.timeSec * 0.85) * 0.055 + 0.12;
       }
 
       // Update Vehicles & Aircraft
@@ -1445,12 +1464,23 @@ export class ThreeWorldController {
         rig.group.rotation.x = v.roll || 0;
         rig.group.rotation.z = v.pitch || 0;
 
-        // Suspension vertical bounce when driving on rough dirt/rock
-        if (!v.isAircraft && Math.abs(v.speed) > 25) {
-          const bounce = Math.sin(state.timeSec * 18 + v.x * 0.05) * 0.22;
-          rig.chassisGroup.position.y = bounce;
+        // Smooth, subtle suspension feel (no harsh vibration)
+        const isFarmRig =
+          v.type === 'traktor' ||
+          v.type === 'nh_60_66s' ||
+          v.type === 'mf_6s' ||
+          v.type === 'mf_5s' ||
+          v.type === 'nh_t110' ||
+          v.type === 'nh_t55' ||
+          v.type === 'nh_590' ||
+          v.type === 'nh_5080';
+        if (!v.isAircraft && Math.abs(v.speed) > (isFarmRig ? 18 : 35)) {
+          const targetBounce = isFarmRig
+            ? Math.sin(state.timeSec * 5.2 + v.x * 0.04) * 0.1
+            : Math.sin(state.timeSec * 8.5 + v.x * 0.03) * 0.045;
+          rig.chassisGroup.position.y += (targetBounce - rig.chassisGroup.position.y) * Math.min(1, dt * 8);
         } else {
-          rig.chassisGroup.position.y = 0;
+          rig.chassisGroup.position.y += (0 - rig.chassisGroup.position.y) * Math.min(1, dt * 8);
         }
 
         if (rig.riderGroup) {
@@ -1461,8 +1491,12 @@ export class ThreeWorldController {
           rig.doorPivot.rotation.y += (targetDoor - rig.doorPivot.rotation.y) * Math.min(1, dt * 10);
         }
         if (rig.wheels) {
-          for (const w of rig.wheels) {
-            w.rotation.z -= v.speed * dt * 0.18;
+          const rollOnGround = !v.isAircraft || (v.z <= 2.5 && v.gearDown);
+          if (rollOnGround && Math.abs(v.speed) > 0.5) {
+            const clampedRoll = Math.max(-18, Math.min(18, v.speed * 0.042));
+            for (const w of rig.wheels) {
+              w.rotation.z -= clampedRoll * dt;
+            }
           }
         }
         if (rig.tailLights) {
@@ -1500,7 +1534,19 @@ export class ThreeWorldController {
           }
         }
         if (rig.gearGroup) {
-          rig.gearGroup.visible = v.gearDown;
+          // Smooth hydraulic landing gear retract/deploy animation (~1.4s cycle)
+          const targetGear = v.gearDown ? 1 : 0;
+          const prevGear = entry.gearProgress ?? targetGear;
+          const nextGear =
+            prevGear < targetGear
+              ? Math.min(targetGear, prevGear + dt * 0.72)
+              : Math.max(targetGear, prevGear - dt * 0.72);
+          entry.gearProgress = nextGear;
+          const eased = nextGear * nextGear * (3 - 2 * nextGear);
+          rig.gearGroup.visible = eased > 0.025;
+          rig.gearGroup.position.y = (1 - eased) * 5.8;
+          rig.gearGroup.rotation.z = (1 - eased) * 0.62;
+          rig.gearGroup.scale.y = 0.25 + eased * 0.75;
         }
         if (rig.cargoMesh) {
           const isHeavyCargoVeh =
@@ -1513,7 +1559,8 @@ export class ThreeWorldController {
             v.type === 'nh_590' ||
             v.type === 'nh_5080' ||
             v.type === 'ekskavator' ||
-            v.type === 'damperli_kamyon';
+            v.type === 'damperli_kamyon' ||
+            v.type === 'romork';
           rig.cargoMesh.visible =
             Boolean(v.hasCargo) &&
             (isHeavyCargoVeh ? v.cargoType !== 'food_order' : v.cargoType === 'food_order');
@@ -1770,7 +1817,7 @@ export class ThreeWorldController {
           my,
           state.activeMissionStep.targetY
         );
-        this.missionBeacon.rotation.y = state.timeSec * 1.4;
+        this.missionBeacon.rotation.y = 0;
       } else {
         this.missionBeacon.visible = false;
       }
@@ -1792,12 +1839,12 @@ export class ThreeWorldController {
       const camY = targetY + dist * Math.sin(state.cameraPitch);
 
       const shakeX =
-        state.cameraShake > 0.005
-          ? Math.sin(state.timeSec * 28) * state.cameraShake * 1.2
+        state.cameraShake > 0.015
+          ? Math.sin(state.timeSec * 16) * state.cameraShake * 0.45
           : 0;
       const shakeY =
-        state.cameraShake > 0.005
-          ? Math.cos(state.timeSec * 23) * state.cameraShake * 0.9
+        state.cameraShake > 0.015
+          ? Math.cos(state.timeSec * 13) * state.cameraShake * 0.3
           : 0;
 
       const desiredCamX = state.player.x - Math.cos(state.cameraYaw) * horizDist + shakeX;

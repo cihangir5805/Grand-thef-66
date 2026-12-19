@@ -1262,6 +1262,224 @@ export function createDetailedVehicleRig(
     };
   }
 
+  // 2E. DETACHABLE HEAVY CARGO / SOIL TRAILER (romork)
+  if (type === 'romork') {
+    const bedMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.56, metalness: 0.48 });
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(36, 2.8, 17.5), darkMat);
+    frame.position.set(-2, 5.2, 0);
+    chassisGroup.add(frame);
+
+    // Steel Drawbar Tongue & Hitch Coupler pointing forward (+X)
+    const tongueL = new THREE.Mesh(new THREE.BoxGeometry(16, 1.3, 1.3), metalMat);
+    tongueL.position.set(22, 5.4, -3.2);
+    tongueL.rotation.y = 0.24;
+    const tongueR = new THREE.Mesh(new THREE.BoxGeometry(16, 1.3, 1.3), metalMat);
+    tongueR.position.set(22, 5.4, 3.2);
+    tongueR.rotation.y = -0.24;
+    const hitchRing = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 1.6, 10), rimMat);
+    hitchRing.position.set(29.5, 5.4, 0);
+    chassisGroup.add(tongueL, tongueR, hitchRing);
+
+    // Open Dump Box with Painted Sideboards
+    const bedFloor = new THREE.Mesh(new THREE.BoxGeometry(38, 1.6, 21.6), bedMat);
+    bedFloor.position.set(-2, 7.6, 0);
+    const sideL = new THREE.Mesh(new THREE.BoxGeometry(38, 8.6, 1.5), bodyMat);
+    sideL.position.set(-2, 12.0, -10.0);
+    sideL.castShadow = true;
+    const sideR = new THREE.Mesh(new THREE.BoxGeometry(38, 8.6, 1.5), bodyMat);
+    sideR.position.set(-2, 12.0, 10.0);
+    sideR.castShadow = true;
+    const frontWall = new THREE.Mesh(new THREE.BoxGeometry(1.6, 9.2, 21.6), bedMat);
+    frontWall.position.set(16.2, 12.3, 0);
+    const tailgate = new THREE.Mesh(new THREE.BoxGeometry(1.6, 8.6, 21.6), bodyMat);
+    tailgate.position.set(-20.2, 12.0, 0);
+    chassisGroup.add(bedFloor, sideL, sideR, frontWall, tailgate);
+
+    // Toggleable Loaded Soil / Cargo Mound
+    const cargoMesh = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(8.8, 1),
+      new THREE.MeshStandardMaterial({ color: 0x7c4d25, roughness: 0.96 })
+    );
+    cargoMesh.scale.set(1.85, 0.52, 0.94);
+    cargoMesh.position.set(-2, 14.8, 0);
+    cargoMesh.castShadow = true;
+    cargoMesh.visible = false;
+    chassisGroup.add(cargoMesh);
+
+    // Dual Heavy Trailer Axles
+    const wheels: THREE.Mesh[] = [];
+    const wGeo = new THREE.CylinderGeometry(4.4, 4.4, 3.2, 14);
+    wGeo.rotateX(Math.PI * 0.5);
+    const rimGeo = new THREE.CylinderGeometry(2.3, 2.3, 3.45, 10);
+    rimGeo.rotateX(Math.PI * 0.5);
+    for (const [wx, wz] of [
+      [-12.5, 10.8],
+      [-12.5, -10.8],
+      [2.5, 10.8],
+      [2.5, -10.8],
+    ]) {
+      const w = new THREE.Mesh(wGeo, tireMat);
+      w.position.set(wx, 4.4, wz);
+      w.add(new THREE.Mesh(rimGeo, rimMat));
+      w.castShadow = true;
+      group.add(w);
+      wheels.push(w);
+    }
+
+    const tailLights = new THREE.MeshBasicMaterial({ color: 0xb91c1c });
+    for (const pz of [-7.2, 7.2]) {
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.0, 3.4), tailLights);
+      tl.position.set(-21.2, 7.6, pz);
+      chassisGroup.add(tl);
+    }
+
+    return {
+      group,
+      chassisGroup,
+      isAircraft: false,
+      wheels,
+      tailLights,
+      cargoMesh,
+    };
+  }
+
+  // 2F. MERCEDES-BENZ TRAVEGO 16 LUXURY COACH BUS (mercedes_travego)
+  if (type === 'mercedes_travego') {
+    const coachLen = 84;
+    const coachW = 24.5;
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.9, roughness: 0.16 });
+    const glassBandMat = new THREE.MeshStandardMaterial({ color: 0x0b1220, metalness: 0.85, roughness: 0.08 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.35 });
+
+    // Lower skirt & luggage bay chassis
+    const lowerSkirt = new THREE.Mesh(new THREE.BoxGeometry(coachLen, 8.8, coachW), bodyMat);
+    lowerSkirt.position.set(0, 8.4, 0);
+    lowerSkirt.castShadow = true;
+    lowerSkirt.receiveShadow = true;
+    chassisGroup.add(lowerSkirt);
+
+    // Side luggage compartment dark seam strip + chrome beltline
+    for (const sz of [-coachW * 0.5 - 0.12, coachW * 0.5 + 0.12]) {
+      const luggageTrim = new THREE.Mesh(new THREE.BoxGeometry(coachLen * 0.62, 1.2, 0.25), trimMat);
+      luggageTrim.position.set(-1, 6.2, sz);
+      const chromeBelt = new THREE.Mesh(new THREE.BoxGeometry(coachLen * 0.96, 0.65, 0.28), chromeMat);
+      chromeBelt.position.set(0, 12.6, sz);
+      chassisGroup.add(luggageTrim, chromeBelt);
+    }
+
+    // Upper passenger deck shell
+    const upperBody = new THREE.Mesh(new THREE.BoxGeometry(coachLen - 1.2, 12.5, coachW - 0.4), bodyMat);
+    upperBody.position.set(-0.4, 19.0, 0);
+    upperBody.castShadow = true;
+    chassisGroup.add(upperBody);
+
+    // Panoramic tinted side window band
+    for (const sz of [-(coachW - 0.2) * 0.5 - 0.1, (coachW - 0.2) * 0.5 + 0.1]) {
+      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(coachLen * 0.88, 7.6, 0.28), glassBandMat);
+      sideGlass.position.set(0.8, 19.2, sz);
+      chassisGroup.add(sideGlass);
+    }
+
+    // Subtle vertical window pillars
+    for (const px of [-26, -13, 0, 13, 26]) {
+      for (const sz of [-coachW * 0.5 - 0.15, coachW * 0.5 + 0.15]) {
+        const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 7.8, 0.35), trimMat);
+        pillar.position.set(px, 19.2, sz);
+        chassisGroup.add(pillar);
+      }
+    }
+
+    // Rounded aerodynamic roof & twin climate control AC pods
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(coachLen - 3, 2.2, coachW - 1.4), bodyMat);
+    roof.position.set(-0.4, 26.2, 0);
+    roof.castShadow = true;
+    const acPodFront = new THREE.Mesh(new THREE.BoxGeometry(14, 1.8, 11), trimMat);
+    acPodFront.position.set(14, 28.0, 0);
+    const acPodRear = new THREE.Mesh(new THREE.BoxGeometry(16, 1.9, 11.5), trimMat);
+    acPodRear.position.set(-14, 28.0, 0);
+    chassisGroup.add(roof, acPodFront, acPodRear);
+
+    // Tall curved front panoramic windshield + destination LED strip
+    const frontWindshield = new THREE.Mesh(new THREE.BoxGeometry(0.6, 11.8, coachW - 2.6), glassBandMat);
+    frontWindshield.position.set(coachLen * 0.5 - 0.3, 18.6, 0);
+    const destBar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.5, 1.4, 12.0),
+      new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+    );
+    destBar.position.set(coachLen * 0.5 - 0.15, 24.4, 0);
+    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.6, coachW + 0.2), trimMat);
+    frontBumper.position.set(coachLen * 0.5 - 0.2, 5.6, 0);
+    const frontGrille = new THREE.Mesh(new THREE.BoxGeometry(0.8, 4.2, 13.5), trimMat);
+    frontGrille.position.set(coachLen * 0.5 + 0.05, 9.6, 0);
+    // Chrome Mercedes-style circular emblem & three-point spokes
+    const emblemRing = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.26, 8, 18), chromeMat);
+    emblemRing.rotation.y = Math.PI * 0.5;
+    emblemRing.position.set(coachLen * 0.5 + 0.55, 9.7, 0);
+    for (let s = 0; s < 3; s++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.65, 0.28), chromeMat);
+      spoke.position.set(coachLen * 0.5 + 0.55, 9.7, 0);
+      spoke.rotation.x = s * ((Math.PI * 2) / 3);
+      chassisGroup.add(spoke);
+    }
+    chassisGroup.add(frontWindshield, destBar, frontBumper, frontGrille, emblemRing);
+
+    // Tall Coach Side Wing Mirrors
+    for (const mz of [-coachW * 0.5 - 1.6, coachW * 0.5 + 1.6]) {
+      const mirrorArm = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.7, 2.2), trimMat);
+      mirrorArm.position.set(coachLen * 0.5 - 0.4, 19.6, mz * 0.96);
+      const mirrorHousing = new THREE.Mesh(new THREE.BoxGeometry(1.4, 4.4, 1.2), trimMat);
+      mirrorHousing.position.set(coachLen * 0.5 + 1.6, 17.5, mz);
+      chassisGroup.add(mirrorArm, mirrorHousing);
+    }
+
+    // Rear black window accent & wide coach taillights
+    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(0.6, 8.2, coachW - 3.6), glassBandMat);
+    rearGlass.position.set(-coachLen * 0.5 + 0.2, 19.8, 0);
+    const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(1.8, 3.2, coachW + 0.1), trimMat);
+    rearBumper.position.set(-coachLen * 0.5 + 0.2, 5.4, 0);
+    chassisGroup.add(rearGlass, rearBumper);
+
+    const headMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+    const tailLights = new THREE.MeshBasicMaterial({ color: 0xb91c1c });
+    for (const lz of [-8.8, 8.8]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.8, 4.6), headMat);
+      hl.position.set(coachLen * 0.5 + 0.35, 8.0, lz);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.8, 2.2, 4.8), tailLights);
+      tl.position.set(-coachLen * 0.5 - 0.2, 8.8, lz);
+      chassisGroup.add(hl, tl);
+    }
+
+    // 3-Axle Heavy Coach Wheels (front steer + twin rear drive/tag axles)
+    const wheels: THREE.Mesh[] = [];
+    const wGeo = new THREE.CylinderGeometry(4.5, 4.5, 3.0, 14);
+    wGeo.rotateX(Math.PI * 0.5);
+    const hubGeo = new THREE.CylinderGeometry(2.5, 2.5, 3.25, 10);
+    hubGeo.rotateX(Math.PI * 0.5);
+    for (const [wx, wz] of [
+      [25.5, coachW * 0.5 - 0.5],
+      [25.5, -coachW * 0.5 + 0.5],
+      [-14.5, coachW * 0.5 - 0.5],
+      [-14.5, -coachW * 0.5 + 0.5],
+      [-26.5, coachW * 0.5 - 0.5],
+      [-26.5, -coachW * 0.5 + 0.5],
+    ]) {
+      const w = new THREE.Mesh(wGeo, tireMat);
+      w.position.set(wx, 4.5, wz);
+      w.add(new THREE.Mesh(hubGeo, chromeMat));
+      w.castShadow = true;
+      group.add(w);
+      wheels.push(w);
+    }
+
+    return {
+      group,
+      chassisGroup,
+      isAircraft: false,
+      wheels,
+      tailLights,
+    };
+  }
+
   // 3. SCULPTED CARS / SUVS / HATCHBACKS / COUPES (Tofaş Doğan SLX, BMW M3, Hyundai ix35, Peugeot 307, Renault Megane 4)
   const isVan = type === 'van';
   const isSuv = type === 'ix35' || type === 'havalimani_araci';
@@ -1740,6 +1958,34 @@ export function createAircraftRig(type: string, overrideColor?: string): Vehicle
     chassisGroup.add(upperDeck);
   }
 
+  // Distinctive Airbus BelugaXL Whale Super-Transporter Upper Cargo Hump & Smiling Cockpit Livery
+  if (type === 'plane_beluga') {
+    const whaleGeo = new THREE.SphereGeometry(fuseR * 1.48, 16, 12);
+    whaleGeo.scale(fuseLen * 0.032, 1.18, 0.96);
+    const whaleHump = new THREE.Mesh(whaleGeo, bodyMat);
+    whaleHump.position.set(fuseLen * 0.04, fuselage.position.y + fuseR * 1.06, 0);
+    whaleHump.castShadow = true;
+    chassisGroup.add(whaleHump);
+
+    // Blue XL forehead cap & whale eyes/smile accents
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+    for (const ez of [-fuseR * 0.85, fuseR * 0.85]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(1.35, 8, 8), eyeMat);
+      eye.position.set(fuseLen * 0.45, fuselage.position.y + fuseR * 0.62, ez);
+      chassisGroup.add(eye);
+    }
+    const smile = new THREE.Mesh(new THREE.BoxGeometry(10, 0.95, fuseR * 1.5), eyeMat);
+    smile.position.set(fuseLen * 0.47, fuselage.position.y - fuseR * 0.25, 0);
+    chassisGroup.add(smile);
+
+    // Twin horizontal tail endplates (BelugaXL signature fins)
+    for (const ez of [-12 * W, 12 * W]) {
+      const endplate = new THREE.Mesh(new THREE.BoxGeometry(9 * L, 9.5, 1.3), accentMat);
+      endplate.position.set(-fuseLen * 0.44, fuselage.position.y + 1.8, ez);
+      chassisGroup.add(endplate);
+    }
+  }
+
   // Distinct Airbus A320neo Black Bandit Cockpit Mask & Hürkuş Stepped Tandem Canopy
   if (type === 'plane_a320neo') {
     const mask = new THREE.Mesh(
@@ -1813,6 +2059,7 @@ export function createAircraftRig(type: string, overrideColor?: string): Vehicle
   const strutMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.65 });
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.9 });
 
+  const gearWheels: THREE.Mesh[] = [];
   if (rc === 'seaplane') {
     for (const pz of [-9.5, 9.5]) {
       const pontoon = new THREE.Mesh(new THREE.BoxGeometry(36, 3.8, 4.8), accentMat);
@@ -1833,10 +2080,12 @@ export function createAircraftRig(type: string, overrideColor?: string): Vehicle
     ]) {
       const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 7.5, 8), strutMat);
       strut.position.set(gx, 4.8, gz);
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(wheelR, wheelR, 2.0, 10), tireMat);
-      tire.rotation.x = Math.PI * 0.5;
+      const tireGeo = new THREE.CylinderGeometry(wheelR, wheelR, 2.0, 10);
+      tireGeo.rotateX(Math.PI * 0.5);
+      const tire = new THREE.Mesh(tireGeo, tireMat);
       tire.position.set(gx, wheelR, gz);
       gearGroup.add(strut, tire);
+      gearWheels.push(tire);
     }
   }
   chassisGroup.add(gearGroup);
@@ -1866,11 +2115,22 @@ export function createAircraftRig(type: string, overrideColor?: string): Vehicle
       makeProp(11.5, fuselage.position.y - 0.5, ez, 12.5);
     }
   } else if (rc === 'cargo') {
-    for (const ez of [-16 * W, -30 * W, 16 * W, 30 * W]) {
-      const pod = new THREE.Mesh(new THREE.BoxGeometry(11, 3.8, 3.8), accentMat);
-      pod.position.set(6, fuselage.position.y + fuseR * 0.5, ez);
-      chassisGroup.add(pod);
-      makeProp(12, fuselage.position.y + fuseR * 0.5, ez, 11.5);
+    if (type === 'plane_beluga') {
+      // Twin massive Rolls-Royce Trent 700 high-bypass turbofans under wings
+      const podGeo = new THREE.CylinderGeometry(4.3, 4.6, 17, 12);
+      podGeo.rotateZ(-Math.PI * 0.5);
+      for (const ez of [-span * 0.21, span * 0.21]) {
+        const pod = new THREE.Mesh(podGeo, accentMat);
+        pod.position.set(6, fuselage.position.y - 3.6, ez);
+        chassisGroup.add(pod);
+      }
+    } else {
+      for (const ez of [-16 * W, -30 * W, 16 * W, 30 * W]) {
+        const pod = new THREE.Mesh(new THREE.BoxGeometry(11, 3.8, 3.8), accentMat);
+        pod.position.set(6, fuselage.position.y + fuseR * 0.5, ez);
+        chassisGroup.add(pod);
+        makeProp(12, fuselage.position.y + fuseR * 0.5, ez, 11.5);
+      }
     }
   } else if (rc === 'airliner') {
     const isA380 = type === 'plane_a380';
@@ -1915,6 +2175,7 @@ export function createAircraftRig(type: string, overrideColor?: string): Vehicle
     propellers,
     afterburner,
     gearGroup,
+    wheels: gearWheels,
   };
 }
 

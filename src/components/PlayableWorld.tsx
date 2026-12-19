@@ -392,6 +392,8 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
   const [npcDialogue, setNpcDialogue] = useState<WorkplaceNpc | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [minimapExpanded, setMinimapExpanded] = useState(false);
+  const [specialContextLabel, setSpecialContextLabel] = useState<string | null>(null);
+  const [trailerAttachedUI, setTrailerAttachedUI] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -657,6 +659,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     let bestVeh: WorldVehicle | null = null;
     let bestDist = 118;
     for (const v of w.vehicles) {
+      if (v.isTrailer || v.type === 'romork') continue;
       const d = Math.hypot(v.x - p.x, v.y - p.y);
       const maxRange = v.isAircraft ? 118 : 95;
       if (d < maxRange && d < bestDist) {
@@ -708,6 +711,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
       p.speed = 0;
       setIsInVehicleUI(true);
       setIsInAircraftUI(Boolean(bestVeh.isAircraft));
+      soundEngine.stopVehicleAudio();
       soundEngine.playCarDoor();
 
       if (bestVeh.isPolice) {
@@ -1065,13 +1069,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
       return;
     }
 
-    // 2. Near an enterable building door (must be on foot)
-    if (!p.inVehicle && nearDoorBuilding) {
-      enterInterior(nearDoorBuilding.interiorId);
-      return;
-    }
-
-    // 3. Active Mission Step
+    // 2. Active Mission Step (checked BEFORE building doors so tasks near houses/apartments/shops don't pull you inside!)
     const mission = w.activeMission;
     const currentStep = mission.steps[w.stepIndex];
     if (currentStep && Math.hypot(p.x - currentStep.targetX, p.y - currentStep.targetY) <= 112) {
@@ -1084,6 +1082,12 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
       return;
     }
 
+    // 3. Near an enterable building door (must be on foot)
+    if (!p.inVehicle && nearDoorBuilding) {
+      enterInterior(nearDoorBuilding.interiorId);
+      return;
+    }
+
     // 4. Nearby Named Workplace NPC (Erdem, Lütfi, Battal, Ali Varış, Mustafa, Muammer, Polat, Orhan, Selim, Muhterem, Airport staff)
     if (!p.inVehicle && nearWorkplaceNpc) {
       soundEngine.playClick();
@@ -1091,7 +1095,175 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
       return;
     }
 
-    // 5. City Location Action (including soil/aggregate hauling jobs & Kasaba Şehitliği)
+    // 4B. Manual Vehicle-Specific Operations (Plow/Sow Mode, Quarry Excavator->Truck Soil, Trailer Hitch, Beluga Cargo)
+    if (p.inVehicle && p.vehicleId) {
+      const activeVeh = w.vehicles.find((v) => v.id === p.vehicleId);
+      if (activeVeh) {
+        const isTractorVeh =
+          !activeVeh.isAircraft &&
+          (activeVeh.type === 'traktor' ||
+            activeVeh.type === 'nh_60_66s' ||
+            activeVeh.type === 'mf_6s' ||
+            activeVeh.type === 'mf_5s' ||
+            activeVeh.type === 'nh_t110' ||
+            activeVeh.type === 'nh_t55');
+        const canTowTrailer =
+          !activeVeh.isAircraft &&
+          (activeVeh.type === 'damperli_kamyon' ||
+            activeVeh.type === 'van' ||
+            activeVeh.type === 'ix35' ||
+            isTractorVeh);
+        const isBelugaOrCargo =
+          activeVeh.isAircraft &&
+          (activeVeh.type === 'plane_beluga' || activeVeh.type === 'plane_cargo');
+        const inQuarry =
+          activeVeh.x >= QUARRY_BOUNDS.xMin - 90 &&
+          activeVeh.x <= QUARRY_BOUNDS.xMax + 90 &&
+          activeVeh.y >= QUARRY_BOUNDS.yMin - 90 &&
+          activeVeh.y <= QUARRY_BOUNDS.yMax + 90;
+        const inPowerPlant =
+          activeVeh.x >= POWER_PLANT_BOUNDS.xMin - 90 &&
+          activeVeh.x <= POWER_PLANT_BOUNDS.xMax + 90 &&
+          activeVeh.y >= POWER_PLANT_BOUNDS.yMin - 90 &&
+          activeVeh.y <= POWER_PLANT_BOUNDS.yMax + 90;
+        const onFieldArea =
+          YENISEHIR_FIELDS.some(
+            (f) =>
+              activeVeh.x >= f.x - 40 &&
+              activeVeh.x <= f.x + f.w + 40 &&
+              activeVeh.y >= f.y - 40 &&
+              activeVeh.y <= f.y + f.h + 40
+          ) ||
+          (activeVeh.x >= 1260 &&
+            activeVeh.x <= 1940 &&
+            activeVeh.y >= 2680 &&
+            activeVeh.y <= 3180);
+
+        // BelugaXL & Heavy Cargo Aircraft Operations
+        if (isBelugaOrCargo) {
+          const atEastApron =
+            activeVeh.x >= 3380 &&
+            activeVeh.x <= 4220 &&
+            activeVeh.y >= 340 &&
+            activeVeh.y <= 1320 &&
+            (activeVeh.z || 0) < 30;
+          const atPortDrop =
+            Math.hypot(activeVeh.x - 5560, activeVeh.y - 5140) <= 230 &&
+            (activeVeh.z || 0) < 95;
+          const atPlantDrop = inPowerPlant && (activeVeh.z || 0) < 120;
+
+          if (!activeVeh.hasCargo && atEastApron) {
+            activeVeh.hasCargo = true;
+            activeVeh.cargoType = 'beluga_cargo';
+            spawnParticleBurst(activeVeh.x, activeVeh.y, 18, 22, '#38BDF8', 95, 5, 0.75);
+            soundEngine.playCashReward();
+            showToast(
+              'BelugaXL ağır kargosu yüklendi! Yenişehir Limanı (mavi halka) veya Termik Santrale uçup teslim et.'
+            );
+            return;
+          }
+          if (activeVeh.hasCargo && activeVeh.cargoType === 'beluga_cargo' && (atPortDrop || atPlantDrop)) {
+            activeVeh.hasCargo = false;
+            activeVeh.cargoType = 'none';
+            spawnParticleBurst(activeVeh.x, activeVeh.y, 24, 28, '#38BDF8', 110, 5.5, 0.85);
+            soundEngine.playMissionSuccess();
+            onMissionReward(
+              1250,
+              55,
+              atPortDrop
+                ? 'BelugaXL Yenişehir Limanı kargo operasyonu (+1.250 ₺)'
+                : 'BelugaXL Termik Santral kargo operasyonu (+1.250 ₺)'
+            );
+            showToast('BelugaXL kargo teslim edildi! +1.250 ₺ (+55 İtibar)');
+            return;
+          }
+        }
+
+        // Excavator Soil Scooping & Direct Loading onto Dump Truck / Trailer at Quarry
+        if (activeVeh.type === 'ekskavator' && inQuarry) {
+          if (!activeVeh.hasCargo) {
+            activeVeh.hasCargo = true;
+            activeVeh.cargoType = 'soil';
+            spawnParticleBurst(activeVeh.x, activeVeh.y, 16, 18, '#7C4D25', 80, 4.5, 0.65);
+            soundEngine.playCashReward();
+            showToast(
+              'Ekskavatör kepçesi toprakla dolduruldu! Şimdi damperli kamyonun yanına gidip yükle.'
+            );
+            return;
+          }
+          const nearReceiver = w.vehicles.find(
+            (v) =>
+              v.id !== activeVeh.id &&
+              (v.type === 'damperli_kamyon' || v.isTrailer || v.type === 'romork') &&
+              Math.hypot(v.x - activeVeh.x, v.y - activeVeh.y) < 165
+          );
+          if (nearReceiver) {
+            activeVeh.hasCargo = false;
+            activeVeh.cargoType = 'none';
+            nearReceiver.hasCargo = true;
+            nearReceiver.cargoType = 'soil';
+            // If loading onto a dump truck that has an attached trailer, fill the trailer too!
+            if (nearReceiver.attachedTrailerId) {
+              const tr = w.vehicles.find((t) => t.id === nearReceiver.attachedTrailerId);
+              if (tr) {
+                tr.hasCargo = true;
+                tr.cargoType = 'soil';
+                spawnParticleBurst(tr.x, tr.y, 16, 18, '#7C4D25', 85, 4.5, 0.7);
+              }
+            }
+            spawnParticleBurst(nearReceiver.x, nearReceiver.y, 20, 22, '#7C4D25', 95, 5, 0.75);
+            soundEngine.playMissionSuccess();
+            showToast(
+              'Toprak ekskavatörden kamyona/römorka yüklendi! Termik veya Beton Santraline taşı.'
+            );
+            return;
+          }
+        }
+
+        // Toggle Tractor Plow / Sow Mode on Leveled Fields
+        if (isTractorVeh && onFieldArea) {
+          const nextMode = activeVeh.fieldMode === 'sow' ? 'plow' : 'sow';
+          activeVeh.fieldMode = nextMode;
+          soundEngine.playClick();
+          showToast(
+            nextMode === 'sow'
+              ? 'Tarla Modu: EKİM (Tohum Sıraları — +55 ₺/döngü)'
+              : 'Tarla Modu: SÜRME (Toprak Karıkları — +40 ₺/döngü)'
+          );
+          return;
+        }
+
+        // Manual Trailer Hitch / Detach (if not unloading soil at drop pad)
+        if (
+          canTowTrailer &&
+          !(
+            activeVeh.hasCargo &&
+            activeVeh.cargoType !== 'food_order' &&
+            (inPowerPlant || nearLocation?.kind === 'concrete')
+          ) &&
+          !(activeVeh.type === 'damperli_kamyon' && inQuarry && !activeVeh.hasCargo)
+        ) {
+          if (!activeVeh.attachedTrailerId) {
+            const nearbyTrailer = w.vehicles.find(
+              (v) =>
+                (v.isTrailer || v.type === 'romork') &&
+                !v.trailerParentId &&
+                Math.hypot(v.x - activeVeh.x, v.y - activeVeh.y) <= 115
+            );
+            if (nearbyTrailer) {
+              activeVeh.attachedTrailerId = nearbyTrailer.id;
+              nearbyTrailer.trailerParentId = activeVeh.id;
+              setTrailerAttachedUI(true);
+              soundEngine.playCarDoor();
+              showToast('Römork manuel olarak takıldı! Teslimatlarda +%60 yük primi kazanırsın.');
+              return;
+            }
+          }
+        }
+      }
+    }
+
+    // 5. City Location Action (including separate quarry soil hauling jobs & Kasaba Şehitliği)
     if (nearLocation) {
       const activeVeh = p.vehicleId
         ? w.vehicles.find((v) => v.id === p.vehicleId)
@@ -1105,96 +1277,85 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         return;
       }
 
-      // 5B. Soil & Aggregate Quarry — excavate & load dump truck/tractor/harvester/excavator
+      // 5B. Soil & Aggregate Quarry — strictly separate from farm fields (excavator scoops -> loads dump truck/trailer)
       if (nearLocation.kind === 'quarry') {
-        const isFarmCargoVeh = (v: WorldVehicle) =>
-          !v.isAircraft && (v.type === 'traktor' || Boolean(getVehicleById(v.type).farmMachine));
-        const heavyTarget =
-          activeVeh &&
-          (activeVeh.type === 'damperli_kamyon' ||
-            activeVeh.type === 'ekskavator' ||
-            isFarmCargoVeh(activeVeh))
-            ? activeVeh
-            : w.vehicles.find(
-                (v) =>
-                  (v.type === 'damperli_kamyon' || isFarmCargoVeh(v)) &&
-                  Math.hypot(v.x - nearLocation.x, v.y - nearLocation.y) < 280
-              );
-
-        if (heavyTarget) {
-          if (heavyTarget.hasCargo) {
-            soundEngine.playClick();
-            showToast(
-              'Kasa zaten dolu! Yükü Çiftlik, Beton Santrali veya Termik Santrale teslim et.'
-            );
+        if (activeVeh?.type === 'ekskavator') {
+          if (!activeVeh.hasCargo) {
+            activeVeh.hasCargo = true;
+            activeVeh.cargoType = 'soil';
+            spawnParticleBurst(activeVeh.x, activeVeh.y, 16, 18, '#7C4D25', 80, 4.5, 0.65);
+            soundEngine.playCashReward();
+            showToast('Kepçeye toprak alındı! Damperli kamyona yanaşıp E ile yükle.');
             return;
           }
-          const isFarmSoil = isFarmCargoVeh(heavyTarget);
-          heavyTarget.hasCargo = true;
-          heavyTarget.cargoType = isFarmSoil ? 'farm_soil' : 'aggregate';
-          // If player is loading via excavator, also fill nearby parked dump truck automatically!
-          if (activeVeh?.type === 'ekskavator') {
-            const nearbyTruck = w.vehicles.find(
-              (v) =>
-                v.type === 'damperli_kamyon' &&
-                Math.hypot(v.x - activeVeh.x, v.y - activeVeh.y) < 260
-            );
-            if (nearbyTruck) {
-              nearbyTruck.hasCargo = true;
-              nearbyTruck.cargoType = 'aggregate';
-              spawnParticleBurst(nearbyTruck.x, nearbyTruck.y, 18, 18, '#7C4D25', 85, 4.5, 0.7);
+          showToast('Kepçe dolu! Toprağı aktarmak için yanındaki damperli kamyon veya römorka yanaş.');
+          return;
+        }
+        if (activeVeh?.type === 'damperli_kamyon') {
+          if (activeVeh.hasCargo) {
+            soundEngine.playClick();
+            showToast('Kamyon kasası dolu! Toprağı Termik Santral veya Beton Santraline teslim et.');
+            return;
+          }
+          activeVeh.hasCargo = true;
+          activeVeh.cargoType = 'soil';
+          if (activeVeh.attachedTrailerId) {
+            const tr = w.vehicles.find((t) => t.id === activeVeh.attachedTrailerId);
+            if (tr) {
+              tr.hasCargo = true;
+              tr.cargoType = 'soil';
+              spawnParticleBurst(tr.x, tr.y, 16, 18, '#7C4D25', 85, 4.5, 0.7);
             }
           }
-          spawnParticleBurst(heavyTarget.x, heavyTarget.y, 16, 16, '#8B623D', 75, 4, 0.65);
+          spawnParticleBurst(activeVeh.x, activeVeh.y, 16, 18, '#7C4D25', 85, 4.5, 0.7);
           soundEngine.playCashReward();
           showToast(
-            isFarmSoil
-              ? 'Verimli toprak yüklendi! Çiftliğe (Battal) götürüp tarlaya boşalt.'
-              : 'Agrega & toprak yüklendi! Termik Santrale, Beton Santraline veya Çiftliğe teslim et.'
+            activeVeh.attachedTrailerId
+              ? 'Kamyon ve römorka toprak yüklendi! Termik Santrale teslim edip +%60 prim al.'
+              : 'Kamyona toprak yüklendi! Daha fazla kazanç için ekskavatör & römork kullanabilirsin.'
           );
           return;
         }
         soundEngine.playClick();
         showToast(
-          'Buradaki ekskavatör, damperli kamyon veya traktöre binip toprak/agrega yükleyebilirsin.'
+          'Toprak ocağında ekskavatöre binip kepçeyle toprak al ve damperli kamyona yükle!'
         );
         return;
       }
 
-      // 5C. Deliver soil/aggregate cargo to Farm, Yenişehir Fields, Concrete Plant, or Power Plant
+      // 5C. Deliver quarry soil/aggregate cargo strictly to Concrete Plant or Power Plant (NOT farm fields)
       if (
         activeVeh?.hasCargo &&
         activeVeh.cargoType !== 'food_order' &&
-        (nearLocation.kind === 'farm' ||
-          nearLocation.kind === 'field' ||
-          nearLocation.kind === 'concrete' ||
-          nearLocation.kind === 'power_plant')
+        activeVeh.cargoType !== 'beluga_cargo' &&
+        (nearLocation.kind === 'concrete' || nearLocation.kind === 'power_plant')
       ) {
+        let hadTrailerLoad = false;
+        if (activeVeh.attachedTrailerId) {
+          const tr = w.vehicles.find((t) => t.id === activeVeh.attachedTrailerId);
+          if (tr) {
+            hadTrailerLoad = Boolean(tr.hasCargo);
+            tr.hasCargo = false;
+            tr.cargoType = 'none';
+            spawnParticleBurst(tr.x, tr.y, 18, 22, '#7C4D25', 95, 5, 0.75);
+          }
+        }
         activeVeh.hasCargo = false;
         activeVeh.cargoType = 'none';
         spawnParticleBurst(activeVeh.x, activeVeh.y, 18, 22, '#7C4D25', 95, 5, 0.75);
         soundEngine.playMissionSuccess();
 
         const isPower = nearLocation.kind === 'power_plant';
-        const isConcrete = nearLocation.kind === 'concrete';
-        const isField = nearLocation.kind === 'field';
-        const basePay = isPower ? 2600 : isField ? 2450 : isConcrete ? 2400 : 2250;
-        const roleBonus =
-          ((nearLocation.kind === 'farm' || isField) && profile.selectedRole === 'battal') ||
-          ((isConcrete || isPower) && profile.selectedRole === 'mustafa')
-            ? 1.25
-            : 1.0;
-        const payout = Math.round(basePay * roleBonus);
+        const basePay = isPower ? 2600 : 2400;
+        const roleBonus = profile.selectedRole === 'mustafa' ? 1.25 : 1.0;
+        const trailerMult = activeVeh.attachedTrailerId ? (hadTrailerLoad ? 1.6 : 1.35) : 1.0;
+        const payout = Math.round(basePay * roleBonus * trailerMult);
         const rep = isPower ? 65 : 55;
-        const label = isPower
-          ? 'Termik Santral agrega teslimatı'
-          : isConcrete
-            ? 'Beton Santrali agrega teslimatı'
-            : isField
-              ? 'Yenişehir tarlalarına toprak dökümü'
-              : 'Çiftlik verimli toprak dökümü';
+        const label = isPower ? 'Termik Santral toprak teslimatı' : 'Beton Santrali agrega teslimatı';
         onMissionReward(payout, rep, `${label} (+${formatTurkishCash(payout)})`);
-        showToast(`${label} tamamlandı! +${formatTurkishCash(payout)} (+${rep} İtibar)`);
+        showToast(
+          `${label} tamamlandı! +${formatTurkishCash(payout)}${activeVeh.attachedTrailerId ? ' (Römork Bonusu!)' : ''}`
+        );
         return;
       }
 
@@ -1429,6 +1590,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     onPauseToggle,
     onHudUpdate,
     onSyncLivePosition,
+    onMissionReward,
   });
   runtimeRef.current = {
     profile,
@@ -1438,11 +1600,48 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     onPauseToggle,
     onHudUpdate,
     onSyncLivePosition,
+    onMissionReward,
+  };
+
+  const handleToggleTrailer = () => {
+    const w = worldRef.current;
+    const p = w.player;
+    if (!p.inVehicle || !p.vehicleId) return;
+    const veh = w.vehicles.find((v) => v.id === p.vehicleId);
+    if (!veh || veh.isAircraft) return;
+    if (veh.attachedTrailerId) {
+      const tr = w.vehicles.find((t) => t.id === veh.attachedTrailerId);
+      if (tr) {
+        tr.trailerParentId = null;
+        tr.speed = 0;
+      }
+      veh.attachedTrailerId = null;
+      setTrailerAttachedUI(false);
+      soundEngine.playCarDoor();
+      showToast('Römork bırakıldı.');
+      return;
+    }
+    const nearbyTrailer = w.vehicles.find(
+      (v) =>
+        (v.isTrailer || v.type === 'romork') &&
+        !v.trailerParentId &&
+        Math.hypot(v.x - veh.x, v.y - veh.y) <= 115
+    );
+    if (nearbyTrailer) {
+      veh.attachedTrailerId = nearbyTrailer.id;
+      nearbyTrailer.trailerParentId = veh.id;
+      setTrailerAttachedUI(true);
+      soundEngine.playCarDoor();
+      showToast('Römork manuel olarak takıldı! (+%60 yük primi)');
+    } else {
+      showToast('Yakında takılacak boş römork yok.');
+    }
   };
 
   const actionsRef = useRef({
     handleInteract,
     handleToggleVehicle,
+    handleToggleTrailer,
     handleToggleGear,
     handleJump,
     handleAttackOrShoot,
@@ -1452,6 +1651,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
   actionsRef.current = {
     handleInteract,
     handleToggleVehicle,
+    handleToggleTrailer,
     handleToggleGear,
     handleJump,
     handleAttackOrShoot,
@@ -1468,6 +1668,8 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         actionsRef.current.handleInteract();
       } else if (key === 'v') {
         actionsRef.current.handleToggleVehicle();
+      } else if (key === 'r') {
+        actionsRef.current.handleToggleTrailer();
       } else if (key === 'g') {
         actionsRef.current.handleToggleGear();
       } else if (key === 'q') {
@@ -1501,6 +1703,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     let hudTick = 0;
     let lastSurface = 'asphalt';
     let lastBumpMs = 0;
+    let fieldWorkAccum = 0;
 
     const loop = (now: number) => {
       rafId = requestAnimationFrame(loop);
@@ -1630,6 +1833,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             const isWidebody =
               veh.type === 'plane_a380' ||
               veh.type === 'plane_b787' ||
+              veh.type === 'plane_beluga' ||
               veh.type === 'plane_cargo' ||
               veh.type === 'plane_airliner';
             const isTrainer = veh.type === 'plane_hurkus';
@@ -1639,17 +1843,19 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             const maxBank = isFighter ? 0.54 : isWidebody ? 0.24 : isTrainer ? 0.44 : 0.36;
             const rollBlend = isFighter ? 8.5 : isWidebody ? 3.2 : 6.0;
 
+            // Fully Manual Throttle: planes ONLY accelerate when holding GAZ (no auto-throttle or cruise floor)
             if (gas) {
               p.speed = Math.min(maxAirSpd, p.speed + airDef.acceleration * (isFighter ? 1.12 : 1) * dt);
             } else if (brake) {
-              const minSpd = veh.z > 4 ? (isWidebody ? 155 : 135) : -75;
+              const minSpd = veh.z > 2 ? 0 : -65;
               p.speed = Math.max(minSpd, p.speed - airDef.acceleration * (isWidebody ? 0.95 : 1.18) * dt);
             } else {
-              const glideFloor = veh.z > 5 ? (isWidebody ? 185 : isFighter ? 200 : 165) : 0;
-              if (p.speed > glideFloor) {
-                p.speed = Math.max(glideFloor, p.speed - (isWidebody ? 36 : 45) * dt);
-              } else {
-                p.speed *= Math.pow(0.35, dt);
+              // Natural aerodynamic / rolling deceleration when throttle is released
+              const dragRate = veh.z > 2 ? (isWidebody ? 32 : 42) : 56;
+              if (p.speed > 0) {
+                p.speed = Math.max(0, p.speed - dragRate * dt);
+              } else if (p.speed < 0) {
+                p.speed = Math.min(0, p.speed + dragRate * 1.5 * dt);
               }
             }
 
@@ -1683,6 +1889,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
               });
             }
 
+            const prevAirZ = veh.z;
             if (climb && p.speed >= airDef.takeoffSpeed * 0.72) {
               veh.z = Math.min(maxCeiling, veh.z + climbRate * dt);
               veh.pitch += ((isFighter ? 0.28 : isWidebody ? 0.17 : 0.22) - veh.pitch) * Math.min(1, dt * 5);
@@ -1696,6 +1903,26 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
               veh.pitch *= Math.pow(0.08, dt);
               if (veh.z > 0 && p.speed < airDef.takeoffSpeed * 0.65) {
                 veh.z = Math.max(0, veh.z - 42 * dt);
+              }
+            }
+            // Realistic touchdown tire smoke puffs on runway contact
+            if (prevAirZ > 2 && veh.z === 0 && Math.abs(p.speed) > 75) {
+              soundEngine.playSpeedBump(0.55);
+              for (let s = 0; s < 4; s++) {
+                if (w.particles.length >= 160) break;
+                w.particles.push({
+                  id: `td_${Math.random().toString(36).slice(2, 8)}`,
+                  x: p.x + (Math.random() - 0.5) * 16,
+                  y: p.y + (Math.random() - 0.5) * 16,
+                  z: 2,
+                  vx: -Math.cos(p.angle) * 35 + (Math.random() - 0.5) * 28,
+                  vy: -Math.sin(p.angle) * 35 + (Math.random() - 0.5) * 28,
+                  vz: 14 + Math.random() * 14,
+                  life: 0.7,
+                  maxLife: 0.7,
+                  size: 7.5,
+                  color: '#E2E8F0',
+                });
               }
             }
 
@@ -1857,12 +2084,19 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             fwdVel = worldVxPre * nFwdX + worldVyPre * nFwdY;
             latVel = worldVxPre * nRightX + worldVyPre * nRightY;
 
-            // Lateral tire grip damping (low grip on handbrake/dirt = smooth controlled power slides)
+            // Lateral tire grip damping (deep agricultural lug-tire bite on soil/fields!)
+            const onCropField = YENISEHIR_FIELDS.some(
+              (f) => p.x >= f.x && p.x <= f.x + f.w && p.y >= f.y && p.y <= f.y + f.h
+            );
+            const onRuralField = p.x >= 500 && p.x <= 1550 && p.y >= 2650 && p.y <= 3450;
+            const workingField = onCropField || onRuralField;
             const tireGrip = handbrake
-              ? 1.75
-              : surface === 'dirt' || surface === 'grass' || surface === 'rock'
-                ? 4.2 * surfPhys.grip * vehDef.grip
-                : 8.6 * handlingMult * vehDef.grip;
+              ? isFarmHeavy ? 3.8 : 1.75
+              : isFarmHeavy && workingField
+                ? 9.6
+                : surface === 'dirt' || surface === 'grass' || surface === 'rock'
+                  ? (isFarmHeavy ? 7.4 : 4.2) * surfPhys.grip * vehDef.grip
+                  : 8.6 * handlingMult * vehDef.grip;
             latVel *= Math.exp(-tireGrip * dt);
             if (Math.abs(latVel) < 0.8) latVel = 0;
 
@@ -1872,45 +2106,76 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
               -0.085,
               Math.min(0.075, (accelDelta / 920) * vehDef.suspensionTravel * 0.085)
             );
-            veh.pitch += (targetPitch - veh.pitch) * Math.min(1, dt * 8.5);
+            veh.pitch += (targetPitch - veh.pitch) * Math.min(1, dt * (isFarmHeavy ? 5.2 : 8.5));
 
-            // Lateral G-force body roll (deep lean for superbikes, crisp chassis roll for cars)
+            // Lateral G-force body roll (deep lean for superbikes, heavier slower sway for farm rigs)
             const slipIntensity = Math.min(1.4, Math.abs(latVel) / 145);
             if (isTwoWheeler) {
               const targetRoll = -steerVal * (0.48 + slipIntensity * 0.08) * Math.min(1, Math.abs(fwdVel) / 135);
               veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 8.5);
             } else {
+              const furrowRock =
+                isFarmHeavy && workingField && Math.abs(fwdVel) > 20
+                  ? Math.sin(now * 0.0045) * 0.009
+                  : 0;
               const targetRoll =
-                (steerVal * 0.052 + (latVel / 420) * 0.055) *
-                vehDef.suspensionTravel *
-                Math.min(1, Math.abs(fwdVel) / 140 + 0.15);
-              veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 7.5);
+                (steerVal * (isFarmHeavy ? 0.036 : 0.052) + (latVel / 420) * 0.055) *
+                  vehDef.suspensionTravel *
+                  Math.min(1, Math.abs(fwdVel) / 140 + 0.15) +
+                furrowRock;
+              veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * (isFarmHeavy ? 4.8 : 7.5));
             }
 
-            // Harvester chaff & golden wheat dust particles when working over Yenişehir fields
-            const onCropField = YENISEHIR_FIELDS.some(
-              (f) => p.x >= f.x && p.x <= f.x + f.w && p.y >= f.y && p.y <= f.y + f.h
-            );
-            if (
-              isHarvester &&
-              onCropField &&
-              Math.abs(fwdVel) > 22 &&
-              Math.random() < 0.72 &&
-              w.particles.length < 160
-            ) {
-              w.particles.push({
-                id: `chaff_${Math.random().toString(36).slice(2, 8)}`,
-                x: p.x + nFwdX * 18 + (Math.random() - 0.5) * 28,
-                y: p.y + nFwdY * 18 + (Math.random() - 0.5) * 28,
-                z: 4,
-                vx: (Math.random() - 0.5) * 32 - nFwdX * 22,
-                vy: (Math.random() - 0.5) * 32 - nFwdY * 22,
-                vz: 18 + Math.random() * 18,
-                life: 0.6,
-                maxLife: 0.6,
-                size: 5.5,
-                color: Math.random() < 0.6 ? '#EAB308' : '#A16207',
-              });
+            // Realistic Agricultural Plowing (dark furrows), Sowing (green/gold seed rows) & Harvesting (wheat chaff)
+            if (isFarmHeavy && workingField && Math.abs(fwdVel) > 20) {
+              const isSowing = !isHarvester && veh.fieldMode === 'sow';
+              fieldWorkAccum += dt;
+              if (fieldWorkAccum >= 4.2) {
+                fieldWorkAccum = 0;
+                const bonus = isHarvester ? 65 : isSowing ? 55 : 40;
+                const workMsg = isHarvester
+                  ? `Buğday hasadı yapıldı (+${formatTurkishCash(bonus)})`
+                  : isSowing
+                    ? `Tarlaya tohum ekildi (+${formatTurkishCash(bonus)})`
+                    : `Tarla sürüldü (+${formatTurkishCash(bonus)})`;
+                rt.onMissionReward(bonus, isHarvester ? 6 : isSowing ? 5 : 4, workMsg);
+                showToast(workMsg);
+              }
+              if (isHarvester && Math.random() < 0.78 && w.particles.length < 160) {
+                w.particles.push({
+                  id: `chaff_${Math.random().toString(36).slice(2, 8)}`,
+                  x: p.x + nFwdX * 20 + (Math.random() - 0.5) * 32,
+                  y: p.y + nFwdY * 20 + (Math.random() - 0.5) * 32,
+                  z: 4,
+                  vx: (Math.random() - 0.5) * 36 - nFwdX * 26,
+                  vy: (Math.random() - 0.5) * 36 - nFwdY * 26,
+                  vz: 20 + Math.random() * 18,
+                  life: 0.65,
+                  maxLife: 0.65,
+                  size: 6.2,
+                  color: Math.random() < 0.62 ? '#EAB308' : '#CA8A04',
+                });
+              } else if (!isHarvester && Math.random() < 0.62 && w.particles.length < 160) {
+                w.particles.push({
+                  id: `furrow_${Math.random().toString(36).slice(2, 8)}`,
+                  x: p.x - nFwdX * 16 + (Math.random() - 0.5) * 18,
+                  y: p.y - nFwdY * 16 + (Math.random() - 0.5) * 18,
+                  z: 2.5,
+                  vx: (Math.random() - 0.5) * 24 - nFwdX * 18,
+                  vy: (Math.random() - 0.5) * 24 - nFwdY * 18,
+                  vz: 12 + Math.random() * 12,
+                  life: 0.55,
+                  maxLife: 0.55,
+                  size: isSowing ? 5.2 : 5.8,
+                  color: isSowing
+                    ? Math.random() < 0.6
+                      ? '#4ADE80'
+                      : '#FACC15'
+                    : Math.random() < 0.5
+                      ? '#5C4033'
+                      : '#7C5A3C',
+                });
+              }
             }
 
             // Tire smoke & dirt dust particles on slip, drift, or off-road
@@ -1982,6 +2247,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
                     : vehDef.bodyStyle === 'tractor' ||
                         veh.type === 'ekskavator' ||
                         veh.type === 'damperli_kamyon' ||
+                        veh.type === 'mercedes_travego' ||
                         veh.type === 'forklift'
                       ? 'tractor'
                       : veh.type === 'bmw_m3' ||
@@ -1999,6 +2265,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
                 veh.type === 'mf_6s' ||
                 veh.type === 'nh_t110' ||
                 veh.type === 'damperli_kamyon' ||
+                veh.type === 'mercedes_travego' ||
                 (isCarOrSuv && engineLvl >= 2),
             });
 
@@ -2013,9 +2280,15 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             }
             lastSurface = surface;
 
-            // Vehicle-to-Vehicle Collisions
+            // Vehicle-to-Vehicle Collisions (skip own attached trailer)
             for (const other of w.vehicles) {
-              if (other.id === veh.id || other.isAircraft) continue;
+              if (
+                other.id === veh.id ||
+                other.id === veh.attachedTrailerId ||
+                other.isAircraft
+              ) {
+                continue;
+              }
               const dx = p.x - other.x;
               const dy = p.y - other.y;
               const dist = Math.hypot(dx, dy);
@@ -2334,6 +2607,33 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           }
         }
 
+        // Articulated Hitch-Follow Kinematics for Manually Attached Trailers
+        for (const parent of w.vehicles) {
+          if (!parent.attachedTrailerId) continue;
+          const tr = w.vehicles.find((t) => t.id === parent.attachedTrailerId);
+          if (!tr) {
+            parent.attachedTrailerId = null;
+            continue;
+          }
+          const hitchPinX = parent.x - Math.cos(parent.angle) * 26;
+          const hitchPinY = parent.y - Math.sin(parent.angle) * 26;
+          const dx = hitchPinX - tr.x;
+          const dy = hitchPinY - tr.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 0.1) {
+            const desiredAngle = Math.atan2(dy, dx);
+            tr.angle = desiredAngle;
+            const hitchLen = 30;
+            const targetX = hitchPinX - Math.cos(desiredAngle) * hitchLen;
+            const targetY = hitchPinY - Math.sin(desiredAngle) * hitchLen;
+            const colTr = resolveBuildingCollisions(targetX, targetY, 18, 0);
+            tr.x = colTr.x;
+            tr.y = colTr.y;
+            tr.z = 0;
+            tr.speed = parent.speed;
+          }
+        }
+
         // Update Pedestrians & Police Patrol Foot Pursuit
         for (const ped of w.pedestrians) {
           ped.hitTimer = Math.max(0, ped.hitTimer - dt);
@@ -2408,12 +2708,11 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             }
           }
           const col = resolveBuildingCollisions(ped.x + ped.vx * dt, ped.y + ped.vy * dt, 10, 0);
+          ped.x = col.x;
+          ped.y = col.y;
           if (col.hit) {
             ped.vx = -ped.vx;
             ped.vy = -ped.vy;
-          } else {
-            ped.x = col.x;
-            ped.y = col.y;
           }
           ped.walkPhase += dt * 6;
         }
@@ -2470,7 +2769,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
       } else {
         let bestVehDist = 118;
         for (const v of w.vehicles) {
-          if (v.id === p.vehicleId) continue;
+          if (v.id === p.vehicleId || v.isTrailer || v.type === 'romork') continue;
           const maxR = v.isAircraft ? 118 : 95;
           const d = Math.hypot(v.x - p.x, v.y - p.y);
           if (d < maxR && d < bestVehDist) {
@@ -2655,6 +2954,97 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         const activeVeh = p.vehicleId
           ? w.vehicles.find((v) => v.id === p.vehicleId)
           : null;
+        setTrailerAttachedUI(Boolean(activeVeh?.attachedTrailerId));
+        let specLabel: string | null = null;
+        if (activeVeh && !w.activeInteriorId) {
+          const isTr =
+            !activeVeh.isAircraft &&
+            (activeVeh.type === 'traktor' ||
+              activeVeh.type === 'nh_60_66s' ||
+              activeVeh.type === 'mf_6s' ||
+              activeVeh.type === 'mf_5s' ||
+              activeVeh.type === 'nh_t110' ||
+              activeVeh.type === 'nh_t55');
+          const canTow =
+            !activeVeh.isAircraft &&
+            (activeVeh.type === 'damperli_kamyon' ||
+              activeVeh.type === 'van' ||
+              activeVeh.type === 'ix35' ||
+              isTr);
+          const inQ =
+            activeVeh.x >= QUARRY_BOUNDS.xMin - 90 &&
+            activeVeh.x <= QUARRY_BOUNDS.xMax + 90 &&
+            activeVeh.y >= QUARRY_BOUNDS.yMin - 90 &&
+            activeVeh.y <= QUARRY_BOUNDS.yMax + 90;
+          const inPP =
+            activeVeh.x >= POWER_PLANT_BOUNDS.xMin - 90 &&
+            activeVeh.x <= POWER_PLANT_BOUNDS.xMax + 90 &&
+            activeVeh.y >= POWER_PLANT_BOUNDS.yMin - 90 &&
+            activeVeh.y <= POWER_PLANT_BOUNDS.yMax + 90;
+          const onF =
+            YENISEHIR_FIELDS.some(
+              (f) =>
+                activeVeh.x >= f.x - 40 &&
+                activeVeh.x <= f.x + f.w + 40 &&
+                activeVeh.y >= f.y - 40 &&
+                activeVeh.y <= f.y + f.h + 40
+            ) ||
+            (activeVeh.x >= 1260 &&
+              activeVeh.x <= 1940 &&
+              activeVeh.y >= 2680 &&
+              activeVeh.y <= 3180);
+
+          if (
+            activeVeh.isAircraft &&
+            (activeVeh.type === 'plane_beluga' || activeVeh.type === 'plane_cargo')
+          ) {
+            const atApron =
+              activeVeh.x >= 3380 &&
+              activeVeh.x <= 4220 &&
+              activeVeh.y >= 340 &&
+              activeVeh.y <= 1320 &&
+              (activeVeh.z || 0) < 30;
+            const atPort =
+              Math.hypot(activeVeh.x - 5560, activeVeh.y - 5140) <= 230 &&
+              (activeVeh.z || 0) < 95;
+            if (!activeVeh.hasCargo && atApron) {
+              specLabel = 'Beluga Kargo Yükle';
+            } else if (
+              activeVeh.hasCargo &&
+              activeVeh.cargoType === 'beluga_cargo' &&
+              (atPort || (inPP && (activeVeh.z || 0) < 120))
+            ) {
+              specLabel = 'Beluga Kargo Bırak (+1.250₺)';
+            }
+          } else if (activeVeh.type === 'ekskavator' && inQ) {
+            if (!activeVeh.hasCargo) {
+              specLabel = 'Kepçe Doldur (Toprak)';
+            } else if (
+              w.vehicles.some(
+                (v) =>
+                  v.id !== activeVeh.id &&
+                  (v.type === 'damperli_kamyon' || v.isTrailer || v.type === 'romork') &&
+                  Math.hypot(v.x - activeVeh.x, v.y - activeVeh.y) < 165
+              )
+            ) {
+              specLabel = 'Kamyona Toprak Yükle';
+            }
+          } else if (isTr && onF) {
+            specLabel = activeVeh.fieldMode === 'sow' ? 'Mod: Ekim → Sürme' : 'Mod: Sürme → Ekim';
+          } else if (
+            canTow &&
+            !activeVeh.attachedTrailerId &&
+            w.vehicles.some(
+              (v) =>
+                (v.isTrailer || v.type === 'romork') &&
+                !v.trailerParentId &&
+                Math.hypot(v.x - activeVeh.x, v.y - activeVeh.y) <= 115
+            )
+          ) {
+            specLabel = 'Römork Tak';
+          }
+        }
+        setSpecialContextLabel(specLabel);
         const vehName = activeVeh
           ? activeVeh.isAircraft
             ? getAircraftById(activeVeh.type).name
@@ -2848,13 +3238,15 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           : nearInteriorProp?.interactiveAction === 'cashier_job'
             ? 'Kasiyer Olarak Çalış'
             : nearInteriorProp?.label ?? null
-    : nearDoorBuilding
-      ? `İçeri Gir (${nearDoorBuilding.label})`
+    : specialContextLabel
+      ? specialContextLabel
       : nearMissionStep
         ? currentStep?.actionLabel
-        : nearWorkplaceNpc
-          ? `Konuş: ${nearWorkplaceNpc.name}`
-          : nearLocation?.actionText ?? null;
+        : nearDoorBuilding
+          ? `İçeri Gir (${nearDoorBuilding.label})`
+          : nearWorkplaceNpc
+            ? `Konuş: ${nearWorkplaceNpc.name}`
+            : nearLocation?.actionText ?? null;
 
   const activeVehicleHealth =
     worldRef.current.vehicles.find((v) => v.id === worldRef.current.player.vehicleId)?.health ??
@@ -2888,32 +3280,34 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         />
       )}
 
-      {/* Top-Left Expandable Minimap Radar */}
+      {/* Top-Left Compact Semi-Transparent Expandable Minimap Radar */}
       {!activeInteriorIdUI && (
-        <div className="absolute top-14 left-3 sm:left-4 z-20">
+        <div className="absolute top-2 left-2 sm:top-3 sm:left-3 z-20 pt-safe">
           <button
             type="button"
             onClick={() => setMinimapExpanded((prev) => !prev)}
             title="Haritayı Büyüt / Küçült"
-            className={`block rounded-2xl overflow-hidden border-2 border-[#E5A93C]/65 bg-[#0E1116]/95 shadow-xl transition-all duration-150 ${
+            className={`block rounded-xl overflow-hidden border border-[#E5A93C]/55 bg-[#0E1116]/68 shadow-lg transition-all duration-150 ${
               minimapExpanded
-                ? 'w-48 h-48 sm:w-56 sm:h-56'
-                : 'w-28 h-28 sm:w-32 sm:h-32'
+                ? 'w-44 h-44 sm:w-56 sm:h-56'
+                : 'w-[82px] h-[82px] sm:w-[100px] sm:h-[100px]'
             }`}
           >
-            <canvas ref={minimapRef} width={220} height={220} className="w-full h-full" />
+            <canvas ref={minimapRef} width={220} height={220} className="w-full h-full opacity-90" />
           </button>
-          <div className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-slate-200 bg-[#0E1116]/85 px-2 py-0.5 rounded-md border border-white/10 pointer-events-none">
-            <Compass className="w-3 h-3 text-[#E5A93C]" />
-            <span className="truncate max-w-[140px]">
+          <div className="mt-1 flex items-center gap-1 text-[9px] font-semibold text-slate-200 bg-[#0E1116]/58 px-1.5 py-0.5 rounded-md border border-white/10 pointer-events-none max-w-[116px]">
+            <Compass className="w-2.5 h-2.5 text-[#E5A93C] shrink-0" />
+            <span className="truncate">
               {(() => {
                 const av = worldRef.current.vehicles.find(
                   (v) => v.id === worldRef.current.player.vehicleId
                 );
                 if (av?.hasCargo) {
                   return av.cargoType === 'food_order'
-                    ? 'Yemeksepeti: Teslim Et'
-                    : 'Yüklü: Teslim Et';
+                    ? 'Yemeksepeti'
+                    : av.cargoType === 'beluga_cargo'
+                      ? 'Beluga: Liman/Santral'
+                      : 'Yüklü: Santral';
                 }
                 return currentStep?.locationName ?? 'Serbest';
               })()}
@@ -2924,18 +3318,18 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
 
       {/* Inside Building Quick Banner */}
       {activeInteriorIdUI && (
-        <div className="absolute top-16 left-3 sm:left-4 z-20 flex items-center gap-2">
-          <div className="rounded-xl border border-amber-500/40 bg-[#0E1116]/95 px-3 py-2 text-xs text-slate-100 shadow-lg flex items-center gap-2">
-            <Store className="w-4 h-4 text-[#E5A93C]" />
+        <div className="absolute top-3 left-3 z-20 flex items-center gap-2 pt-safe">
+          <div className="rounded-xl border border-amber-500/40 bg-[#0E1116]/72 px-2.5 py-1.5 text-xs text-slate-100 shadow-lg flex items-center gap-1.5">
+            <Store className="w-3.5 h-3.5 text-[#E5A93C]" />
             <span className="font-bold">{INTERIORS[activeInteriorIdUI].name}</span>
           </div>
           {(activeInteriorIdUI === 'a101' || activeInteriorIdUI === 'bim') && (
             <button
               type="button"
               onClick={() => setCheckoutStoreId(activeInteriorIdUI)}
-              className="rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950 shadow-lg flex items-center gap-1.5"
+              className="rounded-xl bg-amber-500/90 px-2.5 py-1.5 text-xs font-bold text-slate-950 shadow-lg flex items-center gap-1.5"
             >
-              <ShoppingBasket className="w-4 h-4" />
+              <ShoppingBasket className="w-3.5 h-3.5" />
               <span>
                 Sepet ({Object.values(basket).reduce((s, q) => s + (q || 0), 0)})
               </span>
@@ -2946,13 +3340,13 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
 
       {/* Action Toast */}
       {toastMsg && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-xl bg-[#171C26]/95 border border-[#E5A93C]/60 text-xs sm:text-sm font-semibold text-amber-200 shadow-xl whitespace-nowrap">
+        <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 rounded-xl bg-[#171C26]/80 border border-[#E5A93C]/50 text-xs font-semibold text-amber-200 shadow-lg whitespace-nowrap">
           {toastMsg}
         </div>
       )}
 
-      {/* Left Thumb: Fixed Virtual Analog Joystick (movement ONLY, never rotates camera) */}
-      <div className="absolute bottom-4 left-4 sm:bottom-6 sm:left-7 z-20 pb-safe">
+      {/* Left Thumb: Compact Translucent Virtual Analog Joystick */}
+      <div className="absolute bottom-3 left-3 sm:bottom-5 sm:left-6 z-20 pb-safe">
         <div
           ref={joyBaseRef}
           onPointerDown={(e) => {
@@ -2972,26 +3366,26 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             }
           }}
           onPointerCancel={resetJoystick}
-          className="relative w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-slate-900/75 border border-white/25 flex items-center justify-center touch-none"
+          className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-slate-900/42 border border-white/20 flex items-center justify-center touch-none"
         >
-          <div className="w-12 h-12 rounded-full border border-white/15" />
+          <div className="w-10 h-10 rounded-full border border-white/15" />
           <div
             style={{
               transform: `translate3d(${joyKnob.x}px, ${joyKnob.y}px, 0)`,
             }}
-            className={`absolute w-12 h-12 rounded-full transition-colors ${
+            className={`absolute w-10 h-10 sm:w-11 sm:h-11 rounded-full transition-colors ${
               joyKnob.active
-                ? 'bg-[#E5A93C] shadow-lg shadow-[#E5A93C]/30'
-                : 'bg-slate-200/85'
+                ? 'bg-[#E5A93C]/90 shadow-lg shadow-[#E5A93C]/30'
+                : 'bg-slate-200/72'
             }`}
           />
         </div>
       </div>
 
-      {/* Right Thumb: Clean Landscape Controls (stopPropagation keeps camera steady) */}
+      {/* Right Thumb: Clean Translucent Landscape Controls (stopPropagation keeps camera steady) */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="absolute bottom-4 right-4 sm:bottom-6 sm:right-7 z-20 pb-safe flex flex-col items-end gap-2.5"
+        className="absolute bottom-3 right-3 sm:bottom-5 sm:right-6 z-20 pb-safe flex flex-col items-end gap-2"
       >
         {contextLabel && (
           <button
@@ -3130,9 +3524,20 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             </>
           )}
 
-          {/* Driving / Flying Primary Controls: DRIFT + FREN + GAZ */}
+          {/* Driving / Flying Primary Controls: DRIFT + RÖMORK + FREN + GAZ */}
           {isInVehicleUI && (
             <>
+              {!isInAircraftUI && trailerAttachedUI && (
+                <button
+                  type="button"
+                  onClick={handleToggleTrailer}
+                  aria-label="Römork Bırak"
+                  className="px-2.5 h-12 rounded-2xl bg-slate-800/85 border border-amber-400/50 text-amber-200 font-bold text-[10px] flex flex-col items-center justify-center active:scale-95 transition-transform shadow-lg"
+                >
+                  <span>Römork</span>
+                  <span className="text-[9px] text-amber-400">Bırak (R)</span>
+                </button>
+              )}
               {!isInAircraftUI && (
                 <button
                   type="button"

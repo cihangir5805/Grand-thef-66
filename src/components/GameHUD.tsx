@@ -74,33 +74,65 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   return (
     <>
-      {/* Top GTA-Style Landscape HUD Bar (no backdrop-blur over WebGL) */}
-      <header className="fixed top-0 left-0 right-0 z-30 pt-safe px-2 sm:px-4 pointer-events-none">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2 bg-[#0E1116]/94 border border-white/15 rounded-2xl px-2.5 sm:px-3.5 py-1.5 pointer-events-auto shadow-lg">
-          {/* Left: Cash, Health Bar, Stamina, Wanted Stars */}
-          <div className="min-w-0 flex items-center gap-2 sm:gap-3">
-            <div className="font-mono-num text-xs sm:text-sm font-bold text-[#E5A93C] whitespace-nowrap">
-              {formatTurkishCash(profile.cash)}
-            </div>
+      {/* Ultra-Compact Transparent Floating HUD (leaves screen wide open on phones) */}
+      <div className="fixed top-2 left-[100px] sm:left-[122px] right-2 sm:right-3 z-30 pt-safe flex items-start justify-between gap-2 pointer-events-none">
+        {/* Top-Center-Left: Slim Translucent Mission Pill */}
+        <div className="min-w-0 max-w-[42vw] sm:max-w-[340px] rounded-xl border border-white/15 bg-[#0E1116]/55 px-2.5 py-1 pointer-events-auto shadow-sm">
+          <div className="flex items-center gap-1.5 text-[10px] sm:text-xs font-semibold text-slate-100 truncate">
+            <span className="truncate">
+              {hud.activeInteriorName
+                ? hud.activeInteriorName
+                : activeStep
+                  ? activeStep.label
+                  : hud.districtName}
+            </span>
+            {hud.activeMission && !hud.activeInteriorName && (
+              <span
+                className={`font-mono-num text-[9px] sm:text-[10px] px-1 py-0.5 rounded bg-black/40 shrink-0 flex items-center gap-0.5 ${
+                  hud.missionTimeLeft > 0 ? 'text-amber-300' : 'text-slate-400'
+                }`}
+              >
+                <Clock className="w-2.5 h-2.5" />
+                {hud.missionTimeLeft > 0 ? formatTimer(hud.missionTimeLeft) : 'Ek'}
+              </span>
+            )}
+          </div>
+          <div className="hidden md:flex items-center gap-1.5 text-[9px] text-slate-300 truncate">
+            <span>
+              {hud.isAircraft
+                ? `${hud.altitudeM}m · Takım ${hud.gearDown ? 'Açık' : 'Kapalı'}`
+                : `${roleDef.characterName} · ${hud.districtName}`}
+            </span>
+            <span>·</span>
+            <span className="inline-flex items-center gap-0.5">
+              {hud.weather === 'yagmurlu' ? <CloudRain className="w-2.5 h-2.5 text-sky-400" /> : <Sun className="w-2.5 h-2.5 text-amber-300" />}
+              {clockLabel} {weatherLabel}
+            </span>
+          </div>
+        </div>
 
-            {/* Player Health Bar */}
-            <div className="flex items-center gap-1 rounded-lg bg-rose-950/70 border border-rose-500/35 px-1.5 py-0.5">
-              <Heart className="w-3 h-3 text-rose-400 shrink-0" />
-              <div className="w-10 sm:w-14 h-1.5 rounded-full bg-slate-900 overflow-hidden">
+        {/* Top-Right: Slim Transparent Stats + Action Icons */}
+        <div className="flex flex-col items-end gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 rounded-xl border border-white/15 bg-[#0E1116]/58 px-2 py-1 pointer-events-auto shadow-sm">
+            <span className="font-mono-num text-[11px] sm:text-xs font-bold text-[#E5A93C] whitespace-nowrap pr-0.5">
+              {formatTurkishCash(profile.cash)}
+            </span>
+
+            {/* Micro Health Bar */}
+            <div className="flex items-center gap-1 rounded bg-rose-950/55 border border-rose-500/30 px-1 py-0.5">
+              <Heart className="w-2.5 h-2.5 text-rose-400 shrink-0" />
+              <div className="w-7 sm:w-11 h-1 rounded-full bg-slate-900 overflow-hidden">
                 <div
                   className="h-full bg-rose-500 transition-all"
                   style={{ width: `${Math.max(0, Math.min(100, hud.health))}%` }}
                 />
               </div>
-              <span className="font-mono-num text-[10px] font-bold text-rose-200 hidden sm:inline">
-                {Math.round(hud.health)}
-              </span>
             </div>
 
-            {/* Stamina / Energy */}
-            <div className="hidden sm:flex items-center gap-1 rounded-lg bg-emerald-950/70 border border-emerald-500/30 px-1.5 py-0.5">
-              <Zap className="w-3 h-3 text-emerald-400 shrink-0" />
-              <div className="w-10 h-1.5 rounded-full bg-slate-900 overflow-hidden">
+            {/* Micro Stamina Bar */}
+            <div className="hidden sm:flex items-center gap-1 rounded bg-emerald-950/55 border border-emerald-500/25 px-1 py-0.5">
+              <Zap className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+              <div className="w-8 h-1 rounded-full bg-slate-900 overflow-hidden">
                 <div
                   className="h-full bg-emerald-400 transition-all"
                   style={{ width: `${Math.max(0, Math.min(100, hud.stamina))}%` }}
@@ -108,16 +140,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
             </div>
 
-            {/* 5-Star Police Wanted Meter */}
+            {/* Wanted Stars */}
             {hud.wantedLevel > 0 && (
               <div
                 aria-label={`Aranma ${hud.wantedLevel} yıldız`}
-                className="flex items-center gap-0.5 rounded-lg bg-blue-950/80 border border-red-500/50 px-1.5 py-0.5 animate-pulse"
+                className="flex items-center gap-0.5 rounded bg-blue-950/75 border border-red-500/50 px-1 py-0.5 animate-pulse"
               >
                 {[1, 2, 3, 4, 5].map((starIdx) => (
                   <Star
                     key={starIdx}
-                    className={`w-3 h-3 ${
+                    className={`w-2.5 h-2.5 ${
                       starIdx <= hud.wantedLevel
                         ? 'text-amber-400 fill-amber-400'
                         : 'text-slate-600'
@@ -126,84 +158,37 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 ))}
               </div>
             )}
-          </div>
 
-          {/* Center: Mission Objective + Timer + Vehicle Telemetry + Time/Weather */}
-          <div className="min-w-0 flex-1 text-center px-1">
-            <div className="text-[11px] sm:text-xs font-semibold text-slate-100 truncate flex items-center justify-center gap-1.5">
-              <span className="truncate">
-                {hud.activeInteriorName
-                  ? hud.activeInteriorName
-                  : activeStep
-                    ? activeStep.label
-                    : 'Serbest Dolaşım'}
-              </span>
-              {hud.activeMission && !hud.activeInteriorName && (
-                <span
-                  className={`font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-black/50 shrink-0 flex items-center gap-0.5 ${
-                    hud.missionTimeLeft > 0 ? 'text-amber-300' : 'text-slate-400'
-                  }`}
-                >
-                  <Clock className="w-2.5 h-2.5" />
-                  {hud.missionTimeLeft > 0 ? formatTimer(hud.missionTimeLeft) : 'Ek Süre'}
-                </span>
-              )}
-            </div>
-            <div className="text-[10px] text-slate-400 truncate flex items-center justify-center gap-1.5">
-              <span>
-                {hud.isAircraft
-                  ? `${hud.altitudeM}m · Takım ${hud.gearDown ? 'Açık' : 'Kapalı'}`
-                  : hud.inVehicle
-                    ? `${hud.districtName}`
-                    : `${roleDef.characterName} (${roleDef.profession}) · ${hud.districtName}`}
-              </span>
-              <span className="hidden md:inline-flex items-center gap-1 text-slate-300">
-                · {hud.weather === 'yagmurlu' ? <CloudRain className="w-3 h-3 text-sky-400" /> : <Sun className="w-3 h-3 text-amber-300" />}
-                {clockLabel} {weatherLabel}
-              </span>
-            </div>
-          </div>
-
-          {/* Right: Active Weapon, Quick 2D/3D Toggle, Backpack, Crew & Pause */}
-          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={onCycleWeapon}
               title="Silah Değiştir (Q)"
-              className="min-h-[36px] px-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-bold text-slate-100 hidden sm:flex items-center gap-1 whitespace-nowrap"
+              className="h-7 px-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-slate-100 hidden md:flex items-center gap-1 whitespace-nowrap"
             >
-              <Crosshair className="w-3.5 h-3.5 text-amber-400" />
+              <Crosshair className="w-3 h-3 text-amber-400" />
               <span>{weaponDef.name.split(' ')[0]}</span>
               {!weaponDef.isMelee && (
-                <span className="font-mono-num text-amber-300">· {hud.weaponAmmo}</span>
+                <span className="font-mono-num text-amber-300">·{hud.weaponAmmo}</span>
               )}
             </button>
+
             <button
               type="button"
               onClick={onToggleRenderMode}
               title="2D / 3D Mod Değiştir"
-              className="min-h-[36px] px-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-[#E5A93C] flex items-center gap-1 whitespace-nowrap"
+              className="h-7 px-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-[#E5A93C] flex items-center gap-0.5 whitespace-nowrap"
             >
-              {currentMode === '3d' ? (
-                <>
-                  <Box className="w-3.5 h-3.5" />
-                  <span>3D</span>
-                </>
-              ) : (
-                <>
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>2D</span>
-                </>
-              )}
+              {currentMode === '3d' ? <Box className="w-3 h-3" /> : <Layers className="w-3 h-3" />}
+              <span>{currentMode === '3d' ? '3D' : '2D'}</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenInventory}
               aria-label="Çanta"
-              className="min-h-[36px] px-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-slate-100 flex items-center gap-1"
+              className="h-7 px-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-semibold text-slate-100 flex items-center gap-0.5"
             >
-              <Backpack className="w-4 h-4 text-amber-400" />
+              <Backpack className="w-3 h-3 text-amber-400" />
               <span className="font-mono-num">{inventoryTotal}</span>
             </button>
 
@@ -211,9 +196,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <button
                 type="button"
                 onClick={() => setShowCrewDrawer(true)}
-                className="min-h-[36px] px-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-medium text-slate-200 flex items-center gap-1 whitespace-nowrap"
+                className="h-7 px-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-medium text-slate-200 flex items-center gap-0.5 whitespace-nowrap"
               >
-                <Users className="w-4 h-4 text-[#E5A93C]" />
+                <Users className="w-3 h-3 text-[#E5A93C]" />
                 <span className="font-mono-num">{members.length}/10</span>
               </button>
             )}
@@ -222,55 +207,57 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               type="button"
               onClick={onPauseToggle}
               aria-label="Duraklat"
-              className="min-h-[36px] min-w-[36px] rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-slate-100 flex items-center justify-center"
+              className="h-7 w-7 rounded-lg bg-white/10 hover:bg-white/20 text-slate-100 flex items-center justify-center"
             >
-              <Pause className="w-4 h-4" />
+              <Pause className="w-3.5 h-3.5" />
             </button>
           </div>
-        </div>
-      </header>
 
-      {/* Compact Upper-Right Vehicle Name, Power & km/h Speedometer (never obscures screen) */}
-      {hud.inVehicle && !hud.activeInteriorName && (
-        <aside
-          aria-label="Araç Bilgisi"
-          className="fixed top-14 right-3 sm:right-4 z-20 pointer-events-none max-w-[196px] sm:max-w-[224px] rounded-xl border border-white/15 bg-[#0E1116]/86 px-2.5 py-1.5 shadow-lg"
-        >
-          <div className="flex items-baseline justify-between gap-2">
-            <div className="flex items-baseline gap-1 min-w-0">
-              <span className="font-mono-num text-lg sm:text-xl font-black leading-none text-[#E5A93C]">
-                {hud.speedKmh}
-              </span>
-              <span className="text-[10px] font-bold text-slate-300 uppercase">km/h</span>
-            </div>
-            {hud.vehiclePower && (
-              <span className="rounded bg-white/10 border border-white/10 px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-emerald-300 whitespace-nowrap shrink-0">
-                {hud.vehiclePower}
-              </span>
-            )}
-          </div>
-          <div className="mt-1 text-[11px] font-bold text-white leading-tight truncate">
-            {hud.vehicleName}
-          </div>
-          <div className="mt-1 flex items-center gap-1.5">
-            <div className="flex-1 h-1 rounded-full bg-slate-800 overflow-hidden">
-              <div
-                className={`h-full transition-all ${
-                  hud.vehicleHealth > 60
-                    ? 'bg-emerald-400'
-                    : hud.vehicleHealth > 30
-                      ? 'bg-amber-400'
-                      : 'bg-rose-500'
-                }`}
-                style={{ width: `${Math.max(4, Math.min(100, hud.vehicleHealth))}%` }}
-              />
-            </div>
-            <span className="font-mono-num text-[9px] text-slate-400 shrink-0">
-              {hud.isAircraft ? `${hud.altitudeM} m` : `%${Math.round(hud.vehicleHealth)}`}
-            </span>
-          </div>
-        </aside>
-      )}
+          {/* Compact Upper-Right Vehicle Name, Power & km/h Speedometer (transparent) */}
+          {hud.inVehicle && !hud.activeInteriorName && (
+            <aside
+              aria-label="Araç Bilgisi"
+              className="pointer-events-none max-w-[180px] sm:max-w-[210px] rounded-xl border border-white/15 bg-[#0E1116]/60 px-2.5 py-1 shadow-sm"
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-1 min-w-0">
+                  <span className="font-mono-num text-base sm:text-lg font-black leading-none text-[#E5A93C]">
+                    {hud.speedKmh}
+                  </span>
+                  <span className="text-[9px] font-bold text-slate-300 uppercase">km/h</span>
+                </div>
+                {hud.vehiclePower && (
+                  <span className="rounded bg-white/10 px-1 py-0.5 font-mono-num text-[9px] font-bold text-emerald-300 whitespace-nowrap shrink-0">
+                    {hud.vehiclePower}
+                  </span>
+                )}
+              </div>
+              <div className="mt-0.5 text-[10px] font-bold text-white leading-tight truncate">
+                {hud.vehicleName}
+              </div>
+              <div className="mt-0.5 flex items-center gap-1.5">
+                <div className="flex-1 h-1 rounded-full bg-slate-800/80 overflow-hidden">
+                  <div
+                    className={`h-full transition-all ${
+                      hud.vehicleHealth > 60
+                        ? 'bg-emerald-400'
+                        : hud.vehicleHealth > 30
+                          ? 'bg-amber-400'
+                          : 'bg-rose-500'
+                    }`}
+                    style={{ width: `${Math.max(4, Math.min(100, hud.vehicleHealth))}%` }}
+                  />
+                </div>
+                <span className="font-mono-num text-[9px] text-slate-300 shrink-0">
+                  {hud.isAircraft
+                    ? `${hud.altitudeM}m · ${hud.gearDown ? 'Açık' : 'Kapalı'}`
+                    : `%${Math.round(hud.vehicleHealth)}`}
+                </span>
+              </div>
+            </aside>
+          )}
+        </div>
+      </div>
 
       {/* Live 10-Player Room Crew & Events Drawer */}
       {showCrewDrawer && room && (

@@ -99,14 +99,12 @@ export const YEMEKSEPETI_BOUNDS = {
   hubY: 4255,
 };
 
-// Agricultural Field Plots around Yenişehir outskirts (Tarım Tarlaları)
+// Agricultural Field Plots around Yenişehir outskirts (4 leveled plots)
 export const YENISEHIR_FIELDS: Array<{ x: number; y: number; w: number; h: number; crop: 'wheat' | 'green' }> = [
-  { x: 5120, y: 3180, w: 460, h: 310, crop: 'wheat' },
-  { x: 5640, y: 3180, w: 440, h: 310, crop: 'green' },
-  { x: 5120, y: 3560, w: 460, h: 320, crop: 'green' },
-  { x: 5640, y: 3560, w: 440, h: 320, crop: 'wheat' },
-  { x: 3560, y: 4220, w: 480, h: 350, crop: 'wheat' },
-  { x: 3560, y: 4640, w: 480, h: 350, crop: 'green' },
+  { x: 5140, y: 3200, w: 420, h: 280, crop: 'wheat' },
+  { x: 5620, y: 3200, w: 400, h: 280, crop: 'green' },
+  { x: 5140, y: 3540, w: 420, h: 290, crop: 'green' },
+  { x: 5620, y: 3540, w: 400, h: 290, crop: 'wheat' },
 ];
 
 // Clean, strictly positive rural & mountain dirt road network (zero overlap with Kasaba Şehitliği)
@@ -274,6 +272,25 @@ export function getTerrainHeight(x: number, y: number): number {
   if (x >= 3980 && x <= 4760 && Math.abs(y - 1180) <= 130) {
     return 0;
   }
+  // Flat Quarry bounds (Toprak ve Agrega Ocağı) with comfortable margin
+  if (
+    x >= QUARRY_BOUNDS.xMin - 80 &&
+    x <= QUARRY_BOUNDS.xMax + 80 &&
+    y >= QUARRY_BOUNDS.yMin - 80 &&
+    y <= QUARRY_BOUNDS.yMax + 80
+  ) {
+    return 0;
+  }
+  // Strictly leveled Yenişehir Agricultural Fields (+70px margin so tractors/harvesters sit completely flat)
+  for (const f of YENISEHIR_FIELDS) {
+    if (x >= f.x - 70 && x <= f.x + f.w + 70 && y >= f.y - 70 && y <= f.y + f.h + 70) {
+      return 0;
+    }
+  }
+  // Strictly leveled Rural Farm plateau (Battal's farm & surrounding equipment parking)
+  if (x >= 1260 && x <= 1940 && y >= 2680 && y <= 3180) {
+    return 0;
+  }
   // Flat serene Şehitlik grounds
   if (Math.hypot(x - SEHITLIK_BOUNDS.x, y - SEHITLIK_BOUNDS.y) <= SEHITLIK_BOUNDS.radius + 35) {
     return 0;
@@ -292,7 +309,7 @@ export function getTerrainHeight(x: number, y: number): number {
   const blend = Math.min(1, edgeDist / 260);
   if (blend <= 0) return 0;
 
-  // Smooth transition near Yenişehir & Industrial Corridor so hills don't abruptly cliff
+  // Smooth transition near Yenişehir, Industrial Corridor, Fields, Farm & Quarry so hills don't abruptly cliff
   const corridorClearX = Math.max(0, Math.min(Math.abs(x - 4660) - 340, 260)) / 260;
   const yeniClear =
     Math.hypot(
@@ -301,7 +318,23 @@ export function getTerrainHeight(x: number, y: number): number {
     ) / 280;
   const sehitlikClear =
     Math.max(0, Math.hypot(x - SEHITLIK_BOUNDS.x, y - SEHITLIK_BOUNDS.y) - SEHITLIK_BOUNDS.radius) / 180;
-  const flatBlend = Math.min(1, corridorClearX, yeniClear, sehitlikClear);
+  const farmClear =
+    Math.hypot(Math.max(0, 1260 - x, x - 1940), Math.max(0, 2680 - y, y - 3180)) / 200;
+  const quarryClear =
+    Math.hypot(
+      Math.max(0, QUARRY_BOUNDS.xMin - 80 - x, x - (QUARRY_BOUNDS.xMax + 80)),
+      Math.max(0, QUARRY_BOUNDS.yMin - 80 - y, y - (QUARRY_BOUNDS.yMax + 80))
+    ) / 180;
+  let fieldClear = 1;
+  for (const f of YENISEHIR_FIELDS) {
+    const d =
+      Math.hypot(
+        Math.max(0, f.x - 70 - x, x - (f.x + f.w + 70)),
+        Math.max(0, f.y - 70 - y, y - (f.y + f.h + 70))
+      ) / 190;
+    if (d < fieldClear) fieldClear = d;
+  }
+  const flatBlend = Math.min(1, corridorClearX, yeniClear, sehitlikClear, farmClear, quarryClear, fieldClear);
 
   const ridge1 = Math.sin(x * 0.0028 + 0.4) * Math.cos(y * 0.0025 - 0.3);
   const ridge2 = Math.sin(x * 0.0061 - y * 0.0049) * 0.45;
@@ -311,9 +344,8 @@ export function getTerrainHeight(x: number, y: number): number {
   const roadDist = distanceToDirtRoad(x, y);
   const roadSmooth = roadDist < 95 ? Math.max(0.35, roadDist / 95) : 1;
 
-  // Flatten farm, livestock, concrete plant, marble workshop & construction plateaus
+  // Flatten livestock, concrete plant, marble workshop & construction plateaus
   const plateaus: Array<[number, number, number, number]> = [
-    [1640, 2900, 230, 0.2], // Çiftlik
     [2560, 2900, 220, 0.24], // Hayvan Çiftliği
     [2920, 2280, 220, 0.16], // Beton Santrali
     [3420, 3020, 200, 0.42], // Mermer Atölyesi
