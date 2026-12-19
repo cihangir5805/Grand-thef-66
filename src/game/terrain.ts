@@ -1,6 +1,6 @@
 export type TerrainSurface = 'asphalt' | 'runway' | 'dirt' | 'grass' | 'rock' | 'water';
 
-export const WORLD_SIZE = 4800;
+export const WORLD_SIZE = 6000;
 export const ROAD_LINES_X = [320, 720, 1120, 1520, 1920, 2320];
 export const ROAD_LINES_Y = [320, 720, 1120, 1520, 1920];
 export const ROAD_WIDTH = 132;
@@ -45,7 +45,7 @@ export const BAY_BOUNDS = {
   bridgeHalfW: 76,
 };
 
-// Winding rural & mountain roads routed cleanly around the airport perimeter
+// Expanded World & West Continent (Batı Ada Kıtası) Road Network
 export const DIRT_ROAD_POINTS: Array<[number, number]> = [
   [1120, 2560],
   [1120, 2980],
@@ -62,6 +62,15 @@ export const DIRT_ROAD_POINTS: Array<[number, number]> = [
   [3820, 180],
   [2600, 180],
   [2320, 320],
+  // West Continent (Batı Ada Kıtası) Extension Roads
+  [-400, 1200],
+  [-1200, 1500],
+  [-2200, 2200],
+  [-3000, 3100],
+  [-2400, 4200],
+  [-1400, 4800],
+  [400, 5200],
+  [1800, 5400],
 ];
 
 function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {

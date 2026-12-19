@@ -1049,6 +1049,25 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
 
     // 5. City Location Action
     if (nearLocation) {
+      if (nearLocation.roleOwnerId) {
+        if (nearLocation.roleOwnerId === profile.selectedRole) {
+          soundEngine.playMissionSuccess();
+          const jobCash = Math.round(1450 * roleDef.rewardMultiplier);
+          onMissionReward(
+            jobCash,
+            50,
+            `${nearLocation.name} - ${roleDef.characterName} Profesyonel Meslek Görevi (+${formatTurkishCash(jobCash)})`
+          );
+          showToast(`${nearLocation.name}: ${roleDef.characterName} meslek görevi başarıyla tamamlandı! +${formatTurkishCash(jobCash)}`);
+          return;
+        } else {
+          const ownerRole = getRoleById(nearLocation.roleOwnerId);
+          soundEngine.playClick();
+          showToast(`Bu tesis ${ownerRole.characterName} (${ownerRole.profession}) uzmanlık alanıdır.`);
+          return;
+        }
+      }
+
       if (nearLocation.kind === 'hospital') {
         healthRef.current = 100;
         energyRef.current = Math.min(100, energyRef.current + 50);
