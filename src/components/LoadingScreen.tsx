@@ -50,7 +50,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       {/* Background Key Art with Measured Scrim */}
       <img
         src={ASSET_URLS.heroSkyline}
-        alt="GRAND THEF MEHMET TEZ kasaba manzarası"
+        alt="GRAND THEFT 66 kasaba manzarası"
         referrerPolicy="no-referrer"
         className="absolute inset-0 w-full h-full object-cover opacity-55"
       />

@@ -40,8 +40,8 @@ export default function registerDevSW() {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'GRAND THEF MEHMET TEZ',
-          short_name: 'MEHMET TEZ',
+          name: 'GRAND THEFT 66',
+          short_name: 'GRAND THEFT 66',
           description: 'Türk kasabası 3D/2D açık dünya oyunu. 10 karakterli meslek sistemi, A101 & BİM, araç modifiyesi ve 10 kişilik özel online odalar.',
           theme_color: '#0E1116',
           background_color: '#0E1116',

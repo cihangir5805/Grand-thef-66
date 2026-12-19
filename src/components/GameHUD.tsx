@@ -358,7 +358,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 Oyun Duraklatıldı
               </h2>
               <p className="text-xs text-slate-400">
-                GRAND THEF MEHMET TEZ · {roleDef.characterName} ({roleDef.profession})
+                GRAND THEFT 66 · {roleDef.characterName} ({roleDef.profession})
               </p>
             </div>
 

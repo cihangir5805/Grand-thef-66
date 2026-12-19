@@ -173,7 +173,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <div className="lg:col-span-8 relative rounded-3xl overflow-hidden border border-emerald-500/30 min-h-[280px] sm:min-h-[360px] flex flex-col justify-end p-5 sm:p-8 shadow-2xl shadow-emerald-950/40">
             <img
               src={ASSET_URLS.heroSkyline}
-              alt="GRAND THEF MEHMET TEZ kasaba"
+              alt="GRAND THEFT 66 kasaba"
               referrerPolicy="no-referrer"
               className="absolute inset-0 w-full h-full object-cover brightness-90 contrast-110"
             />
@@ -184,7 +184,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 <div className="flex items-center gap-3">
                   <img
                     src={ASSET_URLS.gameIcon}
-                    alt="GRAND THEF MEHMET TEZ ikon"
+                    alt="GRAND THEFT 66 ikon"
                     referrerPolicy="no-referrer"
                     className="w-14 h-14 rounded-2xl object-cover border-2 border-emerald-500 shadow-lg shadow-emerald-500/30"
                   />
