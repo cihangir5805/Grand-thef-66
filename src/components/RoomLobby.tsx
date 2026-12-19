@@ -59,6 +59,11 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
   };
 
   const handleRoleSwitch = async (roleId: RoleId) => {
+    const takenBy = members.find((m) => m.role === roleId && m.uid !== profile.uid);
+    if (takenBy) {
+      alert(`Bu karakter (${getRoleById(roleId).characterName}) bu odada ${takenBy.displayName} tarafından seçilmiş! Lütfen boş olan başka bir karakter seçin.`);
+      return;
+    }
     onSelectRole(roleId);
     await updateRoomMemberState(room.roomId, profile.uid, { role: roleId });
   };
@@ -176,12 +181,18 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
 
         {/* Right: Role Selector & Launch */}
         <section className="lg:col-span-5 space-y-4">
-          <h2 className="font-display text-xl font-bold text-white">
-            10 Karakterden Birini Seç
-          </h2>
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-xl font-bold text-white">
+              Karakter Seçimi (Oda İçi Benzersiz)
+            </h2>
+            <span className="text-[11px] text-[#E5A93C]">Her karakter odada 1 kez seçilebilir</span>
+          </div>
           <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
             {ROLES.map((r) => {
               const selected = profile.selectedRole === r.id;
+              const takenBy = members.find((m) => m.role === r.id && m.uid !== profile.uid);
+              const isTaken = !!takenBy;
+
               return (
                 <button
                   key={r.id}
@@ -190,16 +201,31 @@ export const RoomLobby: React.FC<RoomLobbyProps> = ({
                   className={`w-full text-left p-3 rounded-2xl border transition-colors flex items-center justify-between gap-3 ${
                     selected
                       ? 'bg-[#1E2533] border-[#E5A93C]'
+                      : isTaken
+                      ? 'bg-[#171C26]/60 border-white/5 opacity-60'
                       : 'bg-[#171C26] border-white/10 hover:border-white/25'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-white">
-                      {r.characterName}{' '}
-                      <span className="text-xs font-normal text-slate-400">· {r.profession}</span>
-                    </div>
-                    <div className="text-xs text-slate-400 truncate">
-                      {r.workplace} · <span className="text-[#E5A93C]">{r.bonusLabel}</span>
+                  <div className="min-w-0 flex items-center gap-3">
+                    <img
+                      src={r.portraitUrl}
+                      alt={r.characterName}
+                      referrerPolicy="no-referrer"
+                      className="w-10 h-10 rounded-xl object-cover shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-white flex items-center gap-2">
+                        <span>{r.characterName}</span>
+                        <span className="text-xs font-normal text-slate-400">· {r.profession}</span>
+                      </div>
+                      <div className="text-xs text-slate-400 truncate">
+                        {r.workplace}
+                        {isTaken && (
+                          <span className="ml-2 text-red-400 font-bold">
+                            (Alındı: {takenBy.displayName})
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                   {selected && <Check className="w-4 h-4 text-[#E5A93C] shrink-0" />}
