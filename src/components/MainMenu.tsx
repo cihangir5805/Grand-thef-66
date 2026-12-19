@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   CarFront,
   Download,
-  Github,
   Globe,
   LogIn,
   Play,
@@ -51,7 +50,6 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const isOnline = useOnlineStatus();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [showNickModal, setShowNickModal] = useState(false);
-  const [showApkModal, setShowApkModal] = useState(false);
   const [nicknameInput, setNicknameInput] = useState(profile.displayName || 'Kasaba Üyesi');
 
   const roleDef = getRoleById(profile.selectedRole);
@@ -120,24 +118,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setShowApkModal(true)}
-              className="text-emerald-400 hover:text-emerald-300 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              onClick={() => onNavigate('settings')}
+              className="hover:text-emerald-400 transition-colors whitespace-nowrap shrink-0"
             >
-              <Github className="w-4 h-4" />
-              <span>APK & Actions</span>
+              Ayarlar
             </button>
           </nav>
 
           <div className="shrink-0 flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setShowApkModal(true)}
-              className="md:hidden min-h-[40px] px-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold flex items-center gap-1"
-            >
-              <Github className="w-3.5 h-3.5" />
-              <span>APK</span>
-            </button>
-
             {isAuthenticated ? (
               <button
                 type="button"
@@ -250,15 +238,6 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 >
                   <Globe className="w-4 h-4 text-emerald-400" />
                   <span>ONLINE (Özel Oda & Kod)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowApkModal(true)}
-                  className="min-h-[44px] px-5 py-2 rounded-2xl bg-teal-950/60 hover:bg-teal-900/60 border border-teal-500/40 text-teal-200 font-semibold text-xs sm:text-sm active:scale-[0.98] transition-all flex items-center justify-center gap-2 whitespace-nowrap"
-                >
-                  <Github className="w-4 h-4 text-emerald-400" />
-                  <span>GitHub Actions & APK İndir</span>
                 </button>
               </div>
             </div>
@@ -373,15 +352,15 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
           <button
             type="button"
-            onClick={() => setShowApkModal(true)}
+            onClick={() => onNavigate('profile')}
             className="text-left p-5 rounded-2xl bg-[#111827] hover:bg-[#1F2937] border border-emerald-500/20 transition-colors space-y-2 group"
           >
-            <Github className="w-6 h-6 text-emerald-400 group-hover:scale-110 transition-transform" />
+            <Trophy className="w-6 h-6 text-emerald-400 group-hover:scale-110 transition-transform" />
             <h3 className="font-display text-xl font-bold text-white">
-              GitHub Actions APK İndir
+              Garaj ve Sıralama
             </h3>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Depoyu GitHub'a senkronize edin, Actions sekmesinden otomatik derlenen APK ve PWA paketlerini indirin.
+              Tofaş Şahin, Hyundai ix35, Motosiklet, Forklift ve 15 uçaklık filo ile kasabayı keşfet.
             </p>
           </button>
 
@@ -433,11 +412,11 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setShowApkModal(true)}
-            className="flex flex-col items-center justify-center gap-1 text-teal-300 min-h-[44px]"
+            onClick={() => onNavigate('profile')}
+            className="flex flex-col items-center justify-center gap-1 text-slate-300 min-h-[44px]"
           >
-            <Github className="w-5 h-5" />
-            <span className="text-[11px] font-medium">APK</span>
+            <CarFront className="w-5 h-5" />
+            <span className="text-[11px] font-medium">Garaj</span>
           </button>
           <button
             type="button"
@@ -449,52 +428,6 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           </button>
         </div>
       </nav>
-
-      {/* GitHub Actions / APK Download Modal */}
-      {showApkModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#111827] border border-emerald-500/40 rounded-3xl p-6 space-y-5 relative shadow-2xl shadow-emerald-950">
-            <button
-              type="button"
-              onClick={() => setShowApkModal(false)}
-              className="absolute right-4 top-4 rounded-lg bg-white/5 p-1.5 text-slate-300 hover:bg-white/10"
-            >
-              <X className="w-4 h-4" />
-            </button>
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
-                <Github className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="font-display text-xl font-bold text-white">
-                  GitHub Actions & APK İndir
-                </h3>
-                <p className="text-xs text-emerald-400 font-mono">Otomatik CI/CD Derleme</p>
-              </div>
-            </div>
-
-            <div className="space-y-3 text-xs sm:text-sm text-slate-300 leading-relaxed bg-[#090D16] p-4 rounded-2xl border border-white/10">
-              <p className="font-bold text-white">Adım Adım APK Alma Rehberi:</p>
-              <ol className="list-decimal list-inside space-y-2 text-slate-300">
-                <li>Projeyi GitHub deponuza senkronize edin (sağ üstteki GitHub butonunu kullanın).</li>
-                <li>Deponuzda <strong>Actions</strong> sekmesine gidin.</li>
-                <li><strong>Build and Release APK / PWA Bundle</strong> iş akışının tamamlanmasını bekleyin.</li>
-                <li>İş akışı detayından <strong>Artifacts</strong> bölümüne inerek <code className="text-emerald-400">android-pwa-apk-bundle</code> dosyasını indirin.</li>
-              </ol>
-            </div>
-
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => setShowApkModal(false)}
-                className="w-full min-h-[46px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-colors"
-              >
-                Anladım, Kapat
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Anonymous Nickname Sign-In Modal */}
       {showNickModal && (
