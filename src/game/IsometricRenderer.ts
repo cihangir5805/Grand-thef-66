@@ -302,10 +302,10 @@ export function renderIsometricWorld(
             ctx,
             m.renderX,
             m.renderY,
-            m.displayName,
+            (m.displayName || '').trim() || 'Oyuncu',
             roleDef.profession,
             roleDef.accentHex,
-            elev * 0.65
+            elev * 0.65 + (isAir ? 28 : 16)
           );
         },
       });
@@ -330,7 +330,7 @@ export function renderIsometricWorld(
             ctx,
             m.renderX,
             m.renderY,
-            m.displayName,
+            (m.displayName || '').trim() || 'Oyuncu',
             roleDef.profession,
             roleDef.accentHex,
             elev * 0.65

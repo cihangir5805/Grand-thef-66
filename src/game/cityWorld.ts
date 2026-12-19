@@ -1881,58 +1881,111 @@ export function resolveBuildingCollisions(
   let ny = Math.max(85, Math.min(WORLD_SIZE - 85, y));
   let hit = nx !== x || ny !== y;
 
-  // Flying aircraft above ground skip ground obstacles
-  if (altitude > 24) {
-    return { x: nx, y: ny, hit };
-  }
-
-  // Deep water channel shoreline collision
-  if (isWaterAt(nx, ny)) {
+  // Deep water channel shoreline collision (ground & low-skimming craft only)
+  if (altitude <= 8 && isWaterAt(nx, ny)) {
     hit = true;
     if (ny < 2310) ny = 2055;
     else ny = 2565;
   }
 
-  for (const b of CITY_BUILDINGS) {
-    const closestX = Math.max(b.x, Math.min(nx, b.x + b.w));
-    const closestY = Math.max(b.y, Math.min(ny, b.y + b.h));
-    const dx = nx - closestX;
-    const dy = ny - closestY;
-    const distSq = dx * dx + dy * dy;
-
-    if (distSq < radius * radius) {
-      hit = true;
-      const dist = Math.sqrt(distSq);
-      if (dist > 0.001) {
-        const push = radius - dist;
-        nx += (dx / dist) * push;
-        ny += (dy / dist) * push;
-      } else {
-        const leftPen = nx - b.x;
-        const rightPen = b.x + b.w - nx;
-        const topPen = ny - b.y;
-        const botPen = b.y + b.h - ny;
-        const minPen = Math.min(leftPen, rightPen, topPen, botPen);
-        if (minPen === leftPen) nx = b.x - radius;
-        else if (minPen === rightPen) nx = b.x + b.w + radius;
-        else if (minPen === topPen) ny = b.y - radius;
-        else ny = b.y + b.h + radius;
-      }
-    }
-  }
-
-  // Tree trunk, rock, boulder & market stall capsule collisions
-  for (const col of WORLD_COLLIDERS) {
-    const minDist = radius + col.radius;
-    const dx = nx - col.x;
-    const dy = ny - col.y;
+  // Helper to push circle (nx, ny, radius) out of solid cylinder (cx, cy, cRadius)
+  const pushOutCircle = (cx: number, cy: number, cRadius: number) => {
+    const minDist = radius + cRadius;
+    const dx = nx - cx;
+    const dy = ny - cy;
     const distSq = dx * dx + dy * dy;
     if (distSq < minDist * minDist) {
       hit = true;
-      const dist = Math.sqrt(distSq) || 0.01;
-      const push = minDist - dist;
-      nx += (dx / dist) * push;
-      ny += (dy / dist) * push;
+      const dist = Math.sqrt(distSq);
+      if (dist > 0.001) {
+        const push = minDist - dist;
+        nx += (dx / dist) * push;
+        ny += (dy / dist) * push;
+      } else {
+        nx += minDist;
+      }
+    }
+  };
+
+  // Run 2 iterations so corner pushes or overlapping structures never shove an entity inside another wall
+  for (let pass = 0; pass < 2; pass++) {
+    for (const b of CITY_BUILDINGS) {
+      const topHeight =
+        b.brandKind === 'airport_tower'
+          ? b.height + 78
+          : b.brandKind === 'power_plant'
+            ? b.height + 165
+            : b.brandKind === 'port_crane'
+              ? b.height + 118
+              : b.brandKind === 'hangar'
+                ? b.height + 48
+                : b.brandKind === 'farm'
+                  ? b.height + 58
+                  : b.height + 18;
+
+      // Clear roof/tower tops cleanly when flying strictly higher than the structure
+      if (altitude > topHeight) continue;
+
+      // Solid main footprint (all ground & airborne craft below roof level)
+      const baseTop = b.height + 14;
+      if (altitude <= baseTop) {
+        const closestX = Math.max(b.x, Math.min(nx, b.x + b.w));
+        const closestY = Math.max(b.y, Math.min(ny, b.y + b.h));
+        const dx = nx - closestX;
+        const dy = ny - closestY;
+        const distSq = dx * dx + dy * dy;
+
+        if (distSq < radius * radius) {
+          hit = true;
+          const dist = Math.sqrt(distSq);
+          if (dist > 0.001) {
+            const push = radius - dist;
+            nx += (dx / dist) * push;
+            ny += (dy / dist) * push;
+          } else {
+            const leftPen = nx - b.x;
+            const rightPen = b.x + b.w - nx;
+            const topPen = ny - b.y;
+            const botPen = b.y + b.h - ny;
+            const minPen = Math.min(leftPen, rightPen, topPen, botPen);
+            if (minPen === leftPen) nx = b.x - radius;
+            else if (minPen === rightPen) nx = b.x + b.w + radius;
+            else if (minPen === topPen) ny = b.y - radius;
+            else ny = b.y + b.h + radius;
+          }
+        }
+      }
+
+      // Airport Control Tower glass cab, collar & radar shaft (wider than base box)
+      if (b.brandKind === 'airport_tower' && altitude >= b.height - 6 && altitude <= b.height + 78) {
+        pushOutCircle(b.x + b.w * 0.5, b.y + b.h * 0.5, b.w * 0.78);
+      }
+
+      // Power Plant Hyperbolic Cooling Tower & Exhaust Stack (extend above roof)
+      if (b.brandKind === 'power_plant') {
+        if (altitude <= b.height + 128) {
+          pushOutCircle(b.x + b.w * 0.25, b.y + b.h * 0.3, 49);
+        }
+        if (altitude <= b.height + 165) {
+          pushOutCircle(b.x + b.w * 0.82, b.y + b.h * 0.26, 14);
+        }
+      }
+    }
+
+    // Tree trunk, rock, boulder & market stall capsule collisions
+    if (altitude <= 58) {
+      for (const col of WORLD_COLLIDERS) {
+        pushOutCircle(col.x, col.y, col.radius);
+      }
+    }
+
+    // Re-clamp to world boundaries after push-out
+    const clampedX = Math.max(85, Math.min(WORLD_SIZE - 85, nx));
+    const clampedY = Math.max(85, Math.min(WORLD_SIZE - 85, ny));
+    if (clampedX !== nx || clampedY !== ny) {
+      hit = true;
+      nx = clampedX;
+      ny = clampedY;
     }
   }
 

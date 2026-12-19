@@ -1702,11 +1702,11 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             const nx = p.x + Math.cos(p.angle) * p.speed * dt;
             const ny = p.y + Math.sin(p.angle) * p.speed * dt;
             const col = resolveBuildingCollisions(nx, ny, 34, veh.z);
-            if (col.hit && veh.z < 12 && Math.abs(p.speed) > 130) {
-              soundEngine.playCrash(0.8);
+            if (col.hit && Math.abs(p.speed) > 95) {
+              soundEngine.playCrash(0.85);
               veh.health = Math.max(10, veh.health - 15);
               applyPlayerDamage(12);
-              p.speed *= 0.35;
+              p.speed *= veh.z < 12 ? 0.3 : 0.45;
             }
             p.x = col.x;
             p.y = col.y;
@@ -2022,10 +2022,22 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
               const minSep = vehRadius + 19;
               if (dist < minSep && dist > 0.01) {
                 const overlap = minSep - dist;
-                p.x += (dx / dist) * overlap * 0.55;
-                p.y += (dy / dist) * overlap * 0.55;
-                other.x -= (dx / dist) * overlap * 0.45;
-                other.y -= (dy / dist) * overlap * 0.45;
+                const pushedOther = resolveBuildingCollisions(
+                  other.x - (dx / dist) * overlap * 0.45,
+                  other.y - (dy / dist) * overlap * 0.45,
+                  20,
+                  0
+                );
+                other.x = pushedOther.x;
+                other.y = pushedOther.y;
+                const pushedSelf = resolveBuildingCollisions(
+                  p.x + (dx / dist) * overlap * 0.55,
+                  p.y + (dy / dist) * overlap * 0.55,
+                  vehRadius,
+                  0
+                );
+                p.x = pushedSelf.x;
+                p.y = pushedSelf.y;
                 veh.x = p.x;
                 veh.y = p.y;
                 if (prevSpeed > 90) {
@@ -2146,15 +2158,29 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             }
           }
 
-          // Character-NPC collision separation on foot
+          // Character-NPC collision separation on foot (clamped so walls remain impenetrable)
           for (const ped of w.pedestrians) {
             const dx = p.x - ped.x;
             const dy = p.y - ped.y;
             const dist = Math.hypot(dx, dy);
             if (dist < 22 && dist > 0.01) {
               const push = (22 - dist) * 0.5;
-              p.x += (dx / dist) * push;
-              p.y += (dy / dist) * push;
+              const colSelf = resolveBuildingCollisions(
+                p.x + (dx / dist) * push,
+                p.y + (dy / dist) * push,
+                13,
+                0
+              );
+              p.x = colSelf.x;
+              p.y = colSelf.y;
+              const colPed = resolveBuildingCollisions(
+                ped.x - (dx / dist) * push,
+                ped.y - (dy / dist) * push,
+                10,
+                0
+              );
+              ped.x = colPed.x;
+              ped.y = colPed.y;
             }
           }
           for (const wNpc of w.workplaceNpcs) {
@@ -2166,8 +2192,14 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             }
             if (dist < 20 && dist > 0.01) {
               const push = (20 - dist) * 0.5;
-              p.x += (dx / dist) * push;
-              p.y += (dy / dist) * push;
+              const colSelf = resolveBuildingCollisions(
+                p.x + (dx / dist) * push,
+                p.y + (dy / dist) * push,
+                13,
+                0
+              );
+              p.x = colSelf.x;
+              p.y = colSelf.y;
             }
           }
         }
@@ -2182,8 +2214,17 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           } else if (Math.random() < dt * 0.45) {
             animal.angle += (Math.random() - 0.5) * 1.4;
           }
-          animal.x += Math.cos(animal.angle) * roamSpeed * dt;
-          animal.y += Math.sin(animal.angle) * roamSpeed * dt;
+          const colAnimal = resolveBuildingCollisions(
+            animal.x + Math.cos(animal.angle) * roamSpeed * dt,
+            animal.y + Math.sin(animal.angle) * roamSpeed * dt,
+            11,
+            0
+          );
+          if (colAnimal.hit) {
+            animal.angle += Math.PI * 0.75;
+          }
+          animal.x = colAnimal.x;
+          animal.y = colAnimal.y;
         }
 
         // Dynamic Police Cruiser Spawning & Pursuit AI
@@ -2240,6 +2281,9 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             );
             tv.x = col.x;
             tv.y = col.y;
+            if (col.hit) {
+              tv.angle += 0.35;
+            }
             if (dist < 46 && w.sirenCooldown <= 0) {
               w.sirenCooldown = 2.6;
               soundEngine.playSirenBlip();
@@ -2249,14 +2293,43 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             }
           } else if (tv.isTraffic) {
             const dir = tv.laneDir ?? 1;
+            let nextX = tv.x;
+            let nextY = tv.y;
             if (tv.roadAxis === 'x') {
-              tv.x += tv.speed * dir * dt;
-              if (tv.x > 2350) tv.x = 120;
-              if (tv.x < 120) tv.x = 2350;
+              nextX += tv.speed * dir * dt;
+              if (nextX > 2350) nextX = 120;
+              if (nextX < 120) nextX = 2350;
             } else {
-              tv.y += tv.speed * dir * dt;
-              if (tv.y > 2010) tv.y = 120;
-              if (tv.y < 120) tv.y = 2010;
+              nextY += tv.speed * dir * dt;
+              if (nextY > 2010) nextY = 120;
+              if (nextY < 120) nextY = 2010;
+            }
+            // Enforce solid house, building, tower & obstacle collisions on NPC traffic cars
+            const colT = resolveBuildingCollisions(nextX, nextY, 22, 0);
+            if (colT.hit && Math.abs(colT.x - nextX) + Math.abs(colT.y - nextY) > 1.2) {
+              tv.laneDir = -dir;
+              tv.angle = tv.roadAxis === 'x' ? (tv.laneDir > 0 ? 0 : Math.PI) : tv.laneDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+            }
+            tv.x = colT.x;
+            tv.y = colT.y;
+
+            // Keep NPC traffic cars from overlapping other cars
+            for (const other of w.vehicles) {
+              if (other.id === tv.id || other.isAircraft) continue;
+              const dx = tv.x - other.x;
+              const dy = tv.y - other.y;
+              const dist = Math.hypot(dx, dy);
+              if (dist < 39 && dist > 0.01) {
+                const push = (39 - dist) * 0.5;
+                const sep = resolveBuildingCollisions(
+                  tv.x + (dx / dist) * push,
+                  tv.y + (dy / dist) * push,
+                  22,
+                  0
+                );
+                tv.x = sep.x;
+                tv.y = sep.y;
+              }
             }
           }
         }
@@ -3532,12 +3605,21 @@ function renderMinimap(
     ctx.fill();
   }
 
-  // Remote Players
-  ctx.fillStyle = '#38BDF8';
+  // Remote Players & Entered Names
+  ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
   for (const m of remoteMembers) {
+    const mx = m.x * scale;
+    const my = m.y * scale;
+    ctx.fillStyle = '#38BDF8';
     ctx.beginPath();
-    ctx.arc(m.x * scale, m.y * scale, 2.6, 0, Math.PI * 2);
+    ctx.arc(mx, my, 2.8, 0, Math.PI * 2);
     ctx.fill();
+    const label = (m.displayName || 'Oyuncu').slice(0, 12);
+    ctx.fillStyle = 'rgba(11, 16, 24, 0.78)';
+    ctx.fillRect(mx - 24, my - 13, 48, 9.5);
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillText(label, mx, my - 5.5);
   }
 
   // Target Mission Beacon

@@ -1648,20 +1648,23 @@ export class ThreeWorldController {
         seenRemoteIds.add(m.uid);
         let entry = this.remoteRigs.get(m.uid);
         const roleDef = getRoleById(m.role);
-        if (!entry || entry.role !== m.role || entry.displayName !== m.displayName) {
+        const safeName = (m.displayName || '').trim() || 'Oyuncu';
+        if (!entry || entry.role !== m.role || entry.displayName !== safeName) {
           if (entry) this.dynamicGroup.remove(entry.rig.group);
           const rig = createHumanRig(roleDef.appearance);
-          const labelSprite = createNameplateSprite(m.displayName, roleDef.profession, roleDef.accentHex);
+          const labelSprite = createNameplateSprite(safeName, roleDef.profession, roleDef.accentHex);
+          labelSprite.scale.set(30, 8.8, 1);
           rig.group.add(labelSprite);
-          entry = { rig, labelSprite, displayName: m.displayName, role: m.role };
+          entry = { rig, labelSprite, displayName: safeName, role: m.role };
           this.remoteRigs.set(m.uid, entry);
           this.dynamicGroup.add(rig.group);
         }
         const ry = getTerrainHeight(m.renderX, m.renderY) + (m.renderZ ?? m.z ?? 0);
         entry.rig.group.position.set(m.renderX, ry, m.renderY);
         entry.rig.group.rotation.y = -m.angle;
+        entry.labelSprite.position.set(0, m.inVehicle ? 39 : 29, 0);
         const dist = Math.hypot(m.renderX - state.player.x, m.renderY - state.player.y);
-        entry.labelSprite.visible = dist < 620;
+        entry.labelSprite.visible = dist < 2400;
         const rSwing =
           m.animState === 'walk' || m.animState === 'run'
             ? Math.sin(state.timeSec * (m.animState === 'run' ? 11 : 7)) * 0.52
