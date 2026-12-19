@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -45,10 +45,22 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: grand-thef-66-android-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+
+      - name: Publish APK download release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-build-${{ github.run_number }}
+          name: Grand Thef 66 Android Build ${{ github.run_number }}
+          body: |
+            Grand Thef 66 Android testing build.
+            Download app-debug.apk and install it on an Android phone.
+            This is a debug/testing APK, not a Google Play Store release.
+          files: android/app/build/outputs/apk/debug/app-debug.apk
+          make_latest: true
