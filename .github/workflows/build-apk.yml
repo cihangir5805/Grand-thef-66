@@ -2,7 +2,7 @@ name: Build and Release APK / PWA Bundle
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, "ai-studio-*" ]
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
