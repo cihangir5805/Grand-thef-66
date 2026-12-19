@@ -3282,20 +3282,20 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
 
       {/* Top-Left Compact Semi-Transparent Expandable Minimap Radar */}
       {!activeInteriorIdUI && (
-        <div className="absolute top-2 left-2 sm:top-3 sm:left-3 z-20 pt-safe">
+        <div className="absolute top-10 left-2 sm:top-11 sm:left-3 z-20 pt-safe">
           <button
             type="button"
             onClick={() => setMinimapExpanded((prev) => !prev)}
             title="Haritayı Büyüt / Küçült"
-            className={`block rounded-xl overflow-hidden border border-[#E5A93C]/55 bg-[#0E1116]/68 shadow-lg transition-all duration-150 ${
+            className={`block rounded-xl overflow-hidden border border-white/15 bg-black/20 backdrop-blur-[2px] shadow-sm transition-all duration-150 ${
               minimapExpanded
                 ? 'w-44 h-44 sm:w-56 sm:h-56'
-                : 'w-[82px] h-[82px] sm:w-[100px] sm:h-[100px]'
+                : 'w-[82px] h-[82px] sm:w-[94px] sm:h-[94px]'
             }`}
           >
-            <canvas ref={minimapRef} width={220} height={220} className="w-full h-full opacity-90" />
+            <canvas ref={minimapRef} width={220} height={220} className="w-full h-full opacity-80" />
           </button>
-          <div className="mt-1 flex items-center gap-1 text-[9px] font-semibold text-slate-200 bg-[#0E1116]/58 px-1.5 py-0.5 rounded-md border border-white/10 pointer-events-none max-w-[116px]">
+          <div className="mt-1 flex items-center gap-1 text-[9px] font-semibold text-slate-200 bg-black/20 backdrop-blur-[2px] px-1.5 py-0.5 rounded-md border border-white/10 pointer-events-none max-w-[116px]">
             <Compass className="w-2.5 h-2.5 text-[#E5A93C] shrink-0" />
             <span className="truncate">
               {(() => {

@@ -15,7 +15,7 @@ import type {
 export const GAME_TITLE = 'GRAND THEFT 66';
 
 export const ASSET_URLS = {
-  gameIcon: '/assets/aistudio/file_00000000a3e881f4a3937251a028d6d0_70c24028.png',
+  gameIcon: '/file_00000000a3e881f4a3937251a028d6d0_70c24028.png',
   heroSkyline: '/src/assets/images/menu_hero_skyline_1797672391125.jpg',
   avatarPatron: '/src/assets/images/avatar_patron_1797672391581.jpg',
   avatarSurucu: '/src/assets/images/avatar_surucu_1797672391729.jpg',

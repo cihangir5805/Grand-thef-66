@@ -37,7 +37,7 @@ export default function registerDevSW() {
       },
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png', 'file_00000000a3e881f4a3937251a028d6d0_70c24028.png'],
         manifest: {
           id: '/',
           name: 'GRAND THEFT 66',
@@ -50,6 +50,18 @@ export default function registerDevSW() {
           start_url: '/',
           scope: '/',
           icons: [
+            {
+              src: '/file_00000000a3e881f4a3937251a028d6d0_70c24028.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/file_00000000a3e881f4a3937251a028d6d0_70c24028.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
             {
               src: '/icons/android-48x48.png',
               sizes: '48x48',

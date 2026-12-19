@@ -3,7 +3,6 @@ import {
   Backpack,
   Box,
   Clock,
-  CloudRain,
   Crosshair,
   Heart,
   Layers,
@@ -13,10 +12,8 @@ import {
   Pause,
   Play,
   Star,
-  Sun,
   Users,
   X,
-  Zap,
 } from 'lucide-react';
 import { formatTurkishCash, getRoleById, getWeaponById } from '../data/gameCatalog';
 import type { PlayableHudSnapshot } from './PlayableWorld';
@@ -66,19 +63,40 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     0
   );
 
-  const hourInt = Math.floor(hud.timeOfDay);
-  const minInt = Math.floor((hud.timeOfDay - hourInt) * 60);
-  const clockLabel = `${hourInt < 10 ? '0' : ''}${hourInt}:${minInt < 10 ? '0' : ''}${minInt}`;
-  const weatherLabel =
-    hud.weather === 'yagmurlu' ? 'Yağmurlu' : hud.weather === 'sisli' ? 'Sisli' : 'Açık';
-
   return (
     <>
-      {/* Ultra-Compact Transparent Floating HUD (leaves screen wide open on phones) */}
-      <div className="fixed top-2 left-[100px] sm:left-[122px] right-2 sm:right-3 z-30 pt-safe flex items-start justify-between gap-2 pointer-events-none">
-        {/* Top-Center-Left: Slim Translucent Mission Pill */}
-        <div className="min-w-0 max-w-[42vw] sm:max-w-[340px] rounded-xl border border-white/15 bg-[#0E1116]/55 px-2.5 py-1 pointer-events-auto shadow-sm">
-          <div className="flex items-center gap-1.5 text-[10px] sm:text-xs font-semibold text-slate-100 truncate">
+      {/* Top-Left Corner: Pause & 2D/3D Mode Switch (transparent up to 20%, above minimap) */}
+      <div className="fixed top-2 left-2 sm:left-3 z-30 pt-safe flex items-center gap-1 pointer-events-auto">
+        <button
+          type="button"
+          onClick={onPauseToggle}
+          title="Duraklat (ESC / P)"
+          aria-label="Duraklat"
+          className="h-7 w-7 rounded-lg bg-black/20 hover:bg-black/40 active:scale-95 backdrop-blur-[2px] border border-white/10 text-slate-100 flex items-center justify-center transition-all shadow-sm"
+        >
+          <Pause className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleRenderMode}
+          title="2D / 3D Mod Değiştir"
+          aria-label="2D / 3D Değiştir"
+          className="h-7 px-2 rounded-lg bg-black/20 hover:bg-black/40 active:scale-95 backdrop-blur-[2px] border border-white/10 text-[10px] font-bold text-[#E5A93C] flex items-center gap-1 transition-all shadow-sm whitespace-nowrap"
+        >
+          {currentMode === '3d' ? <Box className="w-3 h-3" /> : <Layers className="w-3 h-3" />}
+          <span>{currentMode === '3d' ? '3D' : '2D'}</span>
+        </button>
+      </div>
+
+      {/* Subtle Mini Mission Badge beneath Minimap on Left (transparent up to 20%) */}
+      {(hud.activeMission || hud.activeInteriorName) && (
+        <aside
+          aria-label="Görev Bilgisi"
+          className="fixed top-[138px] sm:top-[148px] left-2 sm:left-3 z-20 pointer-events-auto max-w-[140px] sm:max-w-[180px] rounded-lg bg-black/20 backdrop-blur-[2px] border border-white/10 px-2 py-0.5 shadow-sm"
+        >
+          <div className="flex items-center gap-1 text-[9px] font-semibold text-slate-200 truncate">
+            <MapPin className="w-2.5 h-2.5 text-[#E5A93C] shrink-0" />
             <span className="truncate">
               {hud.activeInteriorName
                 ? hud.activeInteriorName
@@ -86,177 +104,164 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   ? activeStep.label
                   : hud.districtName}
             </span>
-            {hud.activeMission && !hud.activeInteriorName && (
-              <span
-                className={`font-mono-num text-[9px] sm:text-[10px] px-1 py-0.5 rounded bg-black/40 shrink-0 flex items-center gap-0.5 ${
-                  hud.missionTimeLeft > 0 ? 'text-amber-300' : 'text-slate-400'
-                }`}
-              >
-                <Clock className="w-2.5 h-2.5" />
-                {hud.missionTimeLeft > 0 ? formatTimer(hud.missionTimeLeft) : 'Ek'}
+            {hud.activeMission && !hud.activeInteriorName && hud.missionTimeLeft > 0 && (
+              <span className="font-mono-num text-[8px] text-amber-300 ml-auto shrink-0 flex items-center gap-0.5">
+                <Clock className="w-2 h-2" />
+                {formatTimer(hud.missionTimeLeft)}
               </span>
             )}
           </div>
-          <div className="hidden md:flex items-center gap-1.5 text-[9px] text-slate-300 truncate">
-            <span>
-              {hud.isAircraft
-                ? `${hud.altitudeM}m · Takım ${hud.gearDown ? 'Açık' : 'Kapalı'}`
-                : `${roleDef.characterName} · ${hud.districtName}`}
-            </span>
-            <span>·</span>
-            <span className="inline-flex items-center gap-0.5">
-              {hud.weather === 'yagmurlu' ? <CloudRain className="w-2.5 h-2.5 text-sky-400" /> : <Sun className="w-2.5 h-2.5 text-amber-300" />}
-              {clockLabel} {weatherLabel}
-            </span>
-          </div>
-        </div>
+        </aside>
+      )}
 
-        {/* Top-Right: Slim Transparent Stats + Action Icons */}
-        <div className="flex flex-col items-end gap-1.5 shrink-0">
-          <div className="flex items-center gap-1 sm:gap-1.5 rounded-xl border border-white/15 bg-[#0E1116]/58 px-2 py-1 pointer-events-auto shadow-sm">
-            <span className="font-mono-num text-[11px] sm:text-xs font-bold text-[#E5A93C] whitespace-nowrap pr-0.5">
-              {formatTurkishCash(profile.cash)}
-            </span>
+      {/* Top-Right Corner: Ultra-Compact Glassmorphic Stats, Weapon Switching, 2D/3D & Pause (transparent up to 20%) */}
+      <div className="fixed top-2 right-2 sm:right-3 z-30 pt-safe flex flex-col items-end gap-1 pointer-events-none">
+        <div className="flex items-center gap-1 sm:gap-1.5 rounded-xl border border-white/10 bg-black/20 backdrop-blur-[2px] px-2 py-1 pointer-events-auto shadow-sm">
+          {/* Money in Top-Right Corner */}
+          <span className="font-mono-num text-[11px] sm:text-xs font-black text-[#E5A93C] whitespace-nowrap pr-0.5">
+            {formatTurkishCash(profile.cash)}
+          </span>
 
-            {/* Micro Health Bar */}
-            <div className="flex items-center gap-1 rounded bg-rose-950/55 border border-rose-500/30 px-1 py-0.5">
-              <Heart className="w-2.5 h-2.5 text-rose-400 shrink-0" />
-              <div className="w-7 sm:w-11 h-1 rounded-full bg-slate-900 overflow-hidden">
-                <div
-                  className="h-full bg-rose-500 transition-all"
-                  style={{ width: `${Math.max(0, Math.min(100, hud.health))}%` }}
-                />
-              </div>
-            </div>
-
-            {/* Micro Stamina Bar */}
-            <div className="hidden sm:flex items-center gap-1 rounded bg-emerald-950/55 border border-emerald-500/25 px-1 py-0.5">
-              <Zap className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
-              <div className="w-8 h-1 rounded-full bg-slate-900 overflow-hidden">
-                <div
-                  className="h-full bg-emerald-400 transition-all"
-                  style={{ width: `${Math.max(0, Math.min(100, hud.stamina))}%` }}
-                />
-              </div>
-            </div>
-
-            {/* Wanted Stars */}
-            {hud.wantedLevel > 0 && (
+          {/* Micro Health Bar in Top-Right Corner */}
+          <div
+            className="flex items-center gap-1 rounded bg-rose-950/30 border border-rose-500/20 px-1.5 py-0.5"
+            title={`Can: %${Math.round(hud.health)}`}
+          >
+            <Heart className="w-2.5 h-2.5 text-rose-400 shrink-0" />
+            <div className="w-7 sm:w-10 h-1 rounded-full bg-black/50 overflow-hidden">
               <div
-                aria-label={`Aranma ${hud.wantedLevel} yıldız`}
-                className="flex items-center gap-0.5 rounded bg-blue-950/75 border border-red-500/50 px-1 py-0.5 animate-pulse"
-              >
-                {[1, 2, 3, 4, 5].map((starIdx) => (
-                  <Star
-                    key={starIdx}
-                    className={`w-2.5 h-2.5 ${
-                      starIdx <= hud.wantedLevel
-                        ? 'text-amber-400 fill-amber-400'
-                        : 'text-slate-600'
-                    }`}
-                  />
-                ))}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={onCycleWeapon}
-              title="Silah Değiştir (Q)"
-              className="h-7 px-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-slate-100 hidden md:flex items-center gap-1 whitespace-nowrap"
-            >
-              <Crosshair className="w-3 h-3 text-amber-400" />
-              <span>{weaponDef.name.split(' ')[0]}</span>
-              {!weaponDef.isMelee && (
-                <span className="font-mono-num text-amber-300">·{hud.weaponAmmo}</span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleRenderMode}
-              title="2D / 3D Mod Değiştir"
-              className="h-7 px-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-[#E5A93C] flex items-center gap-0.5 whitespace-nowrap"
-            >
-              {currentMode === '3d' ? <Box className="w-3 h-3" /> : <Layers className="w-3 h-3" />}
-              <span>{currentMode === '3d' ? '3D' : '2D'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenInventory}
-              aria-label="Çanta"
-              className="h-7 px-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-semibold text-slate-100 flex items-center gap-0.5"
-            >
-              <Backpack className="w-3 h-3 text-amber-400" />
-              <span className="font-mono-num">{inventoryTotal}</span>
-            </button>
-
-            {room && (
-              <button
-                type="button"
-                onClick={() => setShowCrewDrawer(true)}
-                className="h-7 px-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-medium text-slate-200 flex items-center gap-0.5 whitespace-nowrap"
-              >
-                <Users className="w-3 h-3 text-[#E5A93C]" />
-                <span className="font-mono-num">{members.length}/10</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onPauseToggle}
-              aria-label="Duraklat"
-              className="h-7 w-7 rounded-lg bg-white/10 hover:bg-white/20 text-slate-100 flex items-center justify-center"
-            >
-              <Pause className="w-3.5 h-3.5" />
-            </button>
+                className="h-full bg-rose-500 transition-all duration-150"
+                style={{ width: `${Math.max(0, Math.min(100, hud.health))}%` }}
+              />
+            </div>
+            <span className="font-mono-num text-[8px] sm:text-[9px] font-bold text-rose-200">
+              {Math.round(hud.health)}
+            </span>
           </div>
 
-          {/* Compact Upper-Right Vehicle Name, Power & km/h Speedometer (transparent) */}
-          {hud.inVehicle && !hud.activeInteriorName && (
-            <aside
-              aria-label="Araç Bilgisi"
-              className="pointer-events-none max-w-[180px] sm:max-w-[210px] rounded-xl border border-white/15 bg-[#0E1116]/60 px-2.5 py-1 shadow-sm"
+          {/* Wanted Stars */}
+          {hud.wantedLevel > 0 && (
+            <div
+              aria-label={`Aranma ${hud.wantedLevel} yıldız`}
+              className="flex items-center gap-0.5 rounded bg-blue-950/40 border border-red-500/30 px-1 py-0.5 animate-pulse"
             >
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="flex items-baseline gap-1 min-w-0">
-                  <span className="font-mono-num text-base sm:text-lg font-black leading-none text-[#E5A93C]">
-                    {hud.speedKmh}
-                  </span>
-                  <span className="text-[9px] font-bold text-slate-300 uppercase">km/h</span>
-                </div>
-                {hud.vehiclePower && (
-                  <span className="rounded bg-white/10 px-1 py-0.5 font-mono-num text-[9px] font-bold text-emerald-300 whitespace-nowrap shrink-0">
-                    {hud.vehiclePower}
-                  </span>
-                )}
-              </div>
-              <div className="mt-0.5 text-[10px] font-bold text-white leading-tight truncate">
-                {hud.vehicleName}
-              </div>
-              <div className="mt-0.5 flex items-center gap-1.5">
-                <div className="flex-1 h-1 rounded-full bg-slate-800/80 overflow-hidden">
-                  <div
-                    className={`h-full transition-all ${
-                      hud.vehicleHealth > 60
-                        ? 'bg-emerald-400'
-                        : hud.vehicleHealth > 30
-                          ? 'bg-amber-400'
-                          : 'bg-rose-500'
-                    }`}
-                    style={{ width: `${Math.max(4, Math.min(100, hud.vehicleHealth))}%` }}
-                  />
-                </div>
-                <span className="font-mono-num text-[9px] text-slate-300 shrink-0">
-                  {hud.isAircraft
-                    ? `${hud.altitudeM}m · ${hud.gearDown ? 'Açık' : 'Kapalı'}`
-                    : `%${Math.round(hud.vehicleHealth)}`}
-                </span>
-              </div>
-            </aside>
+              {[1, 2, 3, 4, 5].map((starIdx) => (
+                <Star
+                  key={starIdx}
+                  className={`w-2.5 h-2.5 ${
+                    starIdx <= hud.wantedLevel
+                      ? 'text-amber-400 fill-amber-400'
+                      : 'text-slate-600'
+                  }`}
+                />
+              ))}
+            </div>
           )}
+
+          {/* Weapon Switching in Top-Right Corner */}
+          <button
+            type="button"
+            onClick={onCycleWeapon}
+            title="Silah Değiştir (Q)"
+            aria-label="Silah Değiştir"
+            className="h-7 px-1.5 rounded-lg bg-white/10 hover:bg-white/20 active:scale-95 text-[10px] font-bold text-slate-100 flex items-center gap-1 whitespace-nowrap border border-white/10 transition-transform"
+          >
+            <Crosshair className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+            <span className="truncate max-w-[56px] sm:max-w-none">{weaponDef.name.split(' ')[0]}</span>
+            {!weaponDef.isMelee && (
+              <span className="font-mono-num text-amber-300 text-[9px]">·{hud.weaponAmmo}</span>
+            )}
+          </button>
+
+          {/* 2D / 3D Mode Switch in Top-Right Corner */}
+          <button
+            type="button"
+            onClick={onToggleRenderMode}
+            title="2D / 3D Mod Değiştir"
+            aria-label="2D / 3D Değiştir"
+            className="h-7 px-1.5 rounded-lg bg-white/10 hover:bg-white/20 active:scale-95 text-[10px] font-bold text-[#E5A93C] flex items-center gap-0.5 whitespace-nowrap border border-white/10 transition-transform"
+          >
+            {currentMode === '3d' ? <Box className="w-2.5 h-2.5" /> : <Layers className="w-2.5 h-2.5" />}
+            <span>{currentMode === '3d' ? '3D' : '2D'}</span>
+          </button>
+
+          {/* Inventory Bag */}
+          <button
+            type="button"
+            onClick={onOpenInventory}
+            aria-label="Çanta"
+            className="h-7 px-1.5 rounded-lg bg-white/10 hover:bg-white/20 active:scale-95 text-[10px] font-semibold text-slate-100 flex items-center gap-0.5 border border-white/10 transition-transform"
+          >
+            <Backpack className="w-2.5 h-2.5 text-amber-400" />
+            <span className="font-mono-num text-[9px]">{inventoryTotal}</span>
+          </button>
+
+          {/* Online Room Crew (if room active) */}
+          {room && (
+            <button
+              type="button"
+              onClick={() => setShowCrewDrawer(true)}
+              className="h-7 px-1.5 rounded-lg bg-white/10 hover:bg-white/20 active:scale-95 text-[10px] font-medium text-slate-200 flex items-center gap-0.5 whitespace-nowrap border border-white/10"
+            >
+              <Users className="w-2.5 h-2.5 text-[#E5A93C]" />
+              <span className="font-mono-num text-[9px]">{members.length}/10</span>
+            </button>
+          )}
+
+          {/* Pause Button in Top-Right Corner */}
+          <button
+            type="button"
+            onClick={onPauseToggle}
+            aria-label="Duraklat"
+            className="h-7 w-7 rounded-lg bg-white/10 hover:bg-white/20 active:scale-95 text-slate-100 flex items-center justify-center border border-white/10 transition-transform"
+          >
+            <Pause className="w-3.5 h-3.5" />
+          </button>
         </div>
+
+        {/* Compact Vehicle Speedometer (under top-right stats, transparent up to 20%) */}
+        {hud.inVehicle && !hud.activeInteriorName && (
+          <aside
+            aria-label="Araç Bilgisi"
+            className="pointer-events-none max-w-[150px] sm:max-w-[170px] rounded-xl border border-white/10 bg-black/20 backdrop-blur-[2px] px-2 py-1 shadow-sm"
+          >
+            <div className="flex items-baseline justify-between gap-1.5">
+              <div className="flex items-baseline gap-1 min-w-0">
+                <span className="font-mono-num text-sm sm:text-base font-black leading-none text-[#E5A93C]">
+                  {hud.speedKmh}
+                </span>
+                <span className="text-[8px] font-bold text-slate-300 uppercase">km/h</span>
+              </div>
+              {hud.vehiclePower && (
+                <span className="rounded bg-white/10 px-1 py-0.5 font-mono-num text-[8px] font-bold text-emerald-300 whitespace-nowrap shrink-0">
+                  {hud.vehiclePower}
+                </span>
+              )}
+            </div>
+            <div className="text-[9px] font-bold text-white leading-tight truncate">
+              {hud.vehicleName}
+            </div>
+            <div className="mt-0.5 flex items-center gap-1">
+              <div className="flex-1 h-1 rounded-full bg-black/50 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-150 ${
+                    hud.vehicleHealth > 60
+                      ? 'bg-emerald-400'
+                      : hud.vehicleHealth > 30
+                        ? 'bg-amber-400'
+                        : 'bg-rose-500'
+                  }`}
+                  style={{ width: `${Math.max(4, Math.min(100, hud.vehicleHealth))}%` }}
+                />
+              </div>
+              <span className="font-mono-num text-[8px] text-slate-300 shrink-0">
+                {hud.isAircraft
+                  ? `${hud.altitudeM}m`
+                  : `%${Math.round(hud.vehicleHealth)}`}
+              </span>
+            </div>
+          </aside>
+        )}
       </div>
 
       {/* Live 10-Player Room Crew & Events Drawer */}
