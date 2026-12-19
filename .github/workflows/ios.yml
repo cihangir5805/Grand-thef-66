@@ -45,6 +45,21 @@ jobs:
             -archivePath "$RUNNER_TEMP/GrandThef66.xcarchive" \
             CODE_SIGNING_ALLOWED=NO archive
 
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP/GrandThef66.xcarchive/Products/Applications/App.app" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          /usr/bin/zip -qry "$RUNNER_TEMP/GrandThef66-unsigned.ipa" Payload
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Grand-Thef-66-iOS-unsigned-IPA
+          path: ${{ runner.temp }}/GrandThef66-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload unsigned archive
         uses: actions/upload-artifact@v4
         with:
