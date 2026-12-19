@@ -1,0 +1,410 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidRole(role) {
+      return role in [
+        'erdem', 'lutfi', 'battal', 'alivaris', 'mustafa',
+        'muammer', 'polat', 'orhan', 'selim', 'muhterem'
+      ];
+    }
+
+    function isValidVehicle(vehicle) {
+      return vehicle in [
+        'tofas', 'ix35', 'motor', 'bisiklet', 'forklift',
+        'havalimani_araci', 'sedan', 'coupe', 'van', 'sport'
+      ];
+    }
+
+    function isValidRoomVehicle(vehicle) {
+      return vehicle in [
+        'none', 'tofas', 'ix35', 'motor', 'bisiklet', 'forklift',
+        'havalimani_araci', 'sedan', 'coupe', 'van', 'sport',
+        'police',
+        'plane_prop', 'plane_jet', 'plane_crop', 'plane_stunt', 'plane_cargo',
+        'plane_airliner', 'plane_fighter', 'plane_seaplane', 'plane_twin', 'plane_glider',
+        'plane_bush', 'plane_vintage', 'plane_rescue', 'plane_fire', 'plane_vip'
+      ];
+    }
+
+    function isValidWeapon(weapon) {
+      return weapon in ['yumruk', 'sopa', 'tabanca', 'pompali', 'otomatik', 'keskin'];
+    }
+
+    function isValidWeaponAmmo(ammo) {
+      return ammo is map
+        && ammo.keys().size() <= 8
+        && ammo.keys().hasOnly(['yumruk', 'sopa', 'tabanca', 'pompali', 'otomatik', 'keskin']);
+    }
+
+    function isValidDistrict(district) {
+      return district in ['liman', 'merkez', 'sanayi', 'tepe'];
+    }
+
+    function isValidAnimState(anim) {
+      return anim in ['idle', 'walk', 'run', 'jump', 'drive', 'work', 'attack', 'sit'];
+    }
+
+    function isValidInventory(inv) {
+      return inv is map
+        && inv.keys().size() <= 20
+        && inv.keys().hasOnly([
+          'ekmek', 'sut', 'su', 'yumurta', 'peynir',
+          'cikolata', 'atistirmalik', 'gazli_icecek', 'temizlik',
+          'doner', 'bakim_paketi', 'tavuk_kanat', 'tavuk_but', 'tavuk_butun'
+        ]);
+    }
+
+    function isValidVehicleCustomizations(cust) {
+      return cust is map && cust.keys().size() <= 12;
+    }
+
+    function isValidJobRanks(ranks) {
+      return ranks is map && ranks.keys().size() <= 12;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidPlayerProfile(data) {
+      return data.uid is string
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 2 && data.displayName.size() <= 32
+        && data.cash is number && data.cash >= 0 && data.cash <= 999999999
+        && data.respect is number && data.respect >= 0 && data.respect <= 9999999
+        && data.completedMissions is number && data.completedMissions >= 0 && data.completedMissions <= 999999
+        && (!('cashierJobsCompleted' in data) || (data.cashierJobsCompleted is number && data.cashierJobsCompleted >= 0 && data.cashierJobsCompleted <= 999999))
+        && data.selectedRole is string && data.selectedRole.size() <= 32 && isValidRole(data.selectedRole)
+        && data.selectedVehicle is string && data.selectedVehicle.size() <= 32 && isValidVehicle(data.selectedVehicle)
+        && data.unlockedVehicles is list
+        && data.unlockedVehicles.size() >= 1 && data.unlockedVehicles.size() <= 10
+        && data.unlockedVehicles[0] is string
+        && data.unlockedVehicles.hasOnly([
+          'tofas', 'ix35', 'motor', 'bisiklet', 'forklift',
+          'havalimani_araci', 'sedan', 'coupe', 'van', 'sport'
+        ])
+        && (!('selectedWeapon' in data) || (data.selectedWeapon is string && data.selectedWeapon.size() <= 24 && isValidWeapon(data.selectedWeapon)))
+        && (!('unlockedWeapons' in data) || (
+          data.unlockedWeapons is list
+          && data.unlockedWeapons.size() >= 1 && data.unlockedWeapons.size() <= 6
+          && data.unlockedWeapons[0] is string
+          && data.unlockedWeapons.hasOnly(['yumruk', 'sopa', 'tabanca', 'pompali', 'otomatik', 'keskin'])
+        ))
+        && (!('weaponAmmo' in data) || isValidWeaponAmmo(data.weaponAmmo))
+        && (!('vehicleCustomizations' in data) || isValidVehicleCustomizations(data.vehicleCustomizations))
+        && (!('jobRanks' in data) || isValidJobRanks(data.jobRanks))
+        && (!('lastDistrict' in data) || (data.lastDistrict is string && isValidDistrict(data.lastDistrict)))
+        && (!('inventory' in data) || isValidInventory(data.inventory))
+        && (!('renderMode' in data) || (data.renderMode is string && data.renderMode.size() <= 8 && data.renderMode in ['2d', '3d']))
+        && data.soundEnabled is bool
+        && data.touchSensitivity is number && data.touchSensitivity >= 0.5 && data.touchSensitivity <= 2.0
+        && (!('cameraSensitivity' in data) || (data.cameraSensitivity is number && data.cameraSensitivity >= 0.4 && data.cameraSensitivity <= 2.5))
+        && data.graphicsQuality is string && data.graphicsQuality.size() <= 16 && data.graphicsQuality in ['yuksek', 'orta']
+        && (!('weatherMode' in data) || (data.weatherMode is string && data.weatherMode.size() <= 16 && data.weatherMode in ['auto', 'gunesli', 'yagmurlu', 'sisli']))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.uid is string
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 2 && data.displayName.size() <= 32
+        && data.cash is number && data.cash >= 0 && data.cash <= 999999999
+        && data.respect is number && data.respect >= 0 && data.respect <= 9999999
+        && data.completedMissions is number && data.completedMissions >= 0 && data.completedMissions <= 999999
+        && data.selectedRole is string && data.selectedRole.size() <= 32 && isValidRole(data.selectedRole)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGameRoom(data) {
+      return data.roomId is string
+        && data.roomId.size() >= 4 && data.roomId.size() <= 64
+        && data.roomId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string
+        && data.name.size() >= 2 && data.name.size() <= 40
+        && data.roomCode is string
+        && data.roomCode.size() >= 4 && data.roomCode.size() <= 10
+        && data.roomCode.matches('^[A-Z0-9]+$')
+        && data.hostUid is string
+        && data.hostUid.size() >= 1 && data.hostUid.size() <= 128
+        && data.district is string && data.district.size() <= 24 && isValidDistrict(data.district)
+        && data.status is string && data.status.size() <= 24 && data.status in ['open', 'in_progress', 'closed']
+        && data.maxPlayers is number && data.maxPlayers == 10
+        && data.memberCount is number && data.memberCount >= 0 && data.memberCount <= 10
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomMember(data) {
+      return data.uid is string
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 2 && data.displayName.size() <= 32
+        && data.role is string && data.role.size() <= 32 && isValidRole(data.role)
+        && data.x is number && data.x >= -6000 && data.x <= 6000
+        && data.y is number && data.y >= -6000 && data.y <= 6000
+        && (!('z' in data) || (data.z is number && data.z >= -50 && data.z <= 800))
+        && data.angle is number && data.angle >= -10 && data.angle <= 10
+        && data.inVehicle is bool
+        && data.vehicleType is string && data.vehicleType.size() <= 32 && isValidRoomVehicle(data.vehicleType)
+        && (!('animState' in data) || (data.animState is string && isValidAnimState(data.animState)))
+        && data.activeTaskTitle is string && data.activeTaskTitle.size() <= 80
+        && data.earningsInRoom is number && data.earningsInRoom >= 0 && data.earningsInRoom <= 99999999
+        && data.isReady is bool
+        && data.joinedAt is timestamp
+        && data.lastActiveAt is timestamp;
+    }
+
+    function isValidRoomEvent(data) {
+      return data.eventId is string
+        && data.eventId.size() >= 4 && data.eventId.size() <= 64
+        && data.eventId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.roomId is string
+        && data.roomId.size() >= 4 && data.roomId.size() <= 64
+        && data.authorUid is string
+        && data.authorUid.size() >= 1 && data.authorUid.size() <= 128
+        && data.authorUid == request.auth.uid
+        && data.authorName is string
+        && data.authorName.size() >= 2 && data.authorName.size() <= 32
+        && data.message is string
+        && data.message.size() >= 2 && data.message.size() <= 120
+        && data.reward is number && data.reward >= 0 && data.reward <= 9999999
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Private Player Profiles (supports Anonymous & Google Auth owners)
+    match /players/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && isOwner(uid)
+        && incoming().keys().hasAll([
+          'uid', 'displayName', 'cash', 'respect', 'completedMissions',
+          'selectedRole', 'selectedVehicle', 'unlockedVehicles',
+          'soundEnabled', 'touchSensitivity', 'graphicsQuality',
+          'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'uid', 'displayName', 'cash', 'respect', 'completedMissions',
+          'cashierJobsCompleted', 'selectedRole', 'selectedVehicle',
+          'unlockedVehicles', 'selectedWeapon', 'unlockedWeapons', 'weaponAmmo',
+          'vehicleCustomizations', 'jobRanks', 'lastDistrict',
+          'inventory', 'renderMode',
+          'soundEnabled', 'touchSensitivity', 'cameraSensitivity',
+          'graphicsQuality', 'weatherMode', 'createdAt', 'updatedAt'
+        ])
+        && isValidPlayerProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidPlayerProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'cash', 'respect', 'completedMissions',
+          'cashierJobsCompleted', 'selectedRole', 'selectedVehicle',
+          'unlockedVehicles', 'selectedWeapon', 'unlockedWeapons', 'weaponAmmo',
+          'vehicleCustomizations', 'jobRanks', 'lastDistrict',
+          'inventory', 'renderMode',
+          'soundEnabled', 'touchSensitivity', 'cameraSensitivity',
+          'graphicsQuality', 'weatherMode', 'updatedAt'
+        ]);
+    }
+
+    // 2. Public Leaderboard (PII-free)
+    match /leaderboard/{uid} {
+      allow get: if isValidId(uid) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.respect >= 0 && resource.data.cash >= 0;
+
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && isOwner(uid)
+        && incoming().keys().hasAll(['uid', 'displayName', 'cash', 'respect', 'completedMissions', 'selectedRole', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'displayName', 'cash', 'respect', 'completedMissions', 'selectedRole', 'updatedAt'])
+        && isValidLeaderboardEntry(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'cash', 'respect', 'completedMissions', 'selectedRole', 'updatedAt'
+        ]);
+    }
+
+    // 3. Private Code-Based 10-Player Multiplayer Rooms
+    match /rooms/{roomId} {
+      allow get: if isValidId(roomId) && isSignedIn();
+      allow list: if isSignedIn()
+        && resource.data.maxPlayers == 10
+        && resource.data.status in ['open', 'in_progress'];
+
+      allow create: if isSignedIn()
+        && isValidId(roomId)
+        && incoming().keys().hasAll([
+          'roomId', 'name', 'roomCode', 'hostUid', 'district',
+          'status', 'maxPlayers', 'memberCount', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'roomId', 'name', 'roomCode', 'hostUid', 'district',
+          'status', 'maxPlayers', 'memberCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidGameRoom(incoming())
+        && incoming().roomId == roomId
+        && incoming().hostUid == request.auth.uid
+        && incoming().memberCount == 0
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(roomId)
+        && isValidGameRoom(incoming())
+        && existing().status != 'closed'
+        && incoming().roomId == existing().roomId
+        && incoming().roomCode == existing().roomCode
+        && incoming().hostUid == existing().hostUid
+        && incoming().maxPlayers == existing().maxPlayers
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Host manages room settings or status
+          (
+            existing().hostUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'district', 'status', 'updatedAt'])
+          )
+          ||
+          // Action: Player atomically joins room (increments memberCount)
+          (
+            existing().memberCount < 10
+            && incoming().memberCount == existing().memberCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid))
+          )
+          ||
+          // Action: Player atomically leaves OR host removes stale member
+          (
+            existing().memberCount > 0
+            && incoming().memberCount == existing().memberCount - 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && isValidId(roomId)
+        && existing().hostUid == request.auth.uid
+        && existing().memberCount <= 1;
+
+      // 4. Room Members (Strict Room Isolation: readable by room members only)
+      match /members/{uid} {
+        allow get: if isValidId(roomId) && isValidId(uid) && isSignedIn()
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && (isOwner(uid) || exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid)));
+        allow list: if isSignedIn()
+          && resource.data.uid is string
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid));
+
+        allow create: if isSignedIn()
+          && isValidId(roomId) && isValidId(uid)
+          && isOwner(uid)
+          && incoming().keys().hasAll([
+            'uid', 'displayName', 'role', 'x', 'y', 'angle',
+            'inVehicle', 'vehicleType', 'activeTaskTitle', 'earningsInRoom',
+            'isReady', 'joinedAt', 'lastActiveAt'
+          ])
+          && incoming().keys().hasOnly([
+            'uid', 'displayName', 'role', 'x', 'y', 'z', 'angle',
+            'inVehicle', 'vehicleType', 'animState', 'activeTaskTitle', 'earningsInRoom',
+            'isReady', 'joinedAt', 'lastActiveAt'
+          ])
+          && isValidRoomMember(incoming())
+          && incoming().joinedAt == request.time
+          && incoming().lastActiveAt == request.time
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && get(/databases/$(database)/documents/rooms/$(roomId)).data.status != 'closed'
+          && get(/databases/$(database)/documents/rooms/$(roomId)).data.memberCount < 10
+          && getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.memberCount == get(/databases/$(database)/documents/rooms/$(roomId)).data.memberCount + 1;
+
+        allow update: if isSignedIn()
+          && isValidId(roomId) && isValidId(uid)
+          && isOwner(uid)
+          && isValidRoomMember(incoming())
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().lastActiveAt == request.time
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && get(/databases/$(database)/documents/rooms/$(roomId)).data.status != 'closed'
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'role', 'x', 'y', 'z', 'angle', 'inVehicle',
+            'vehicleType', 'animState', 'activeTaskTitle', 'earningsInRoom', 'isReady', 'lastActiveAt'
+          ]);
+
+        allow delete: if isSignedIn()
+          && isValidId(roomId) && isValidId(uid)
+          && (
+            isOwner(uid)
+            || get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid
+          );
+      }
+
+      // 5. Room Activity Events (Strict Room Isolation: Must be a room member)
+      match /events/{eventId} {
+        allow get: if isValidId(roomId) && isValidId(eventId) && isSignedIn()
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid));
+        allow list: if isSignedIn()
+          && resource.data.roomId == roomId
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid));
+
+        allow create: if isSignedIn()
+          && isValidId(roomId) && isValidId(eventId)
+          && incoming().keys().hasAll(['eventId', 'roomId', 'authorUid', 'authorName', 'message', 'reward', 'createdAt'])
+          && incoming().keys().hasOnly(['eventId', 'roomId', 'authorUid', 'authorName', 'message', 'reward', 'createdAt'])
+          && isValidRoomEvent(incoming())
+          && incoming().eventId == eventId
+          && incoming().roomId == roomId
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid));
+      }
+    }
+  }
+}

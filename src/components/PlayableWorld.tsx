@@ -1,0 +1,2957 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Briefcase,
+  CarFront,
+  Compass,
+  Crosshair,
+  DoorOpen,
+  Flame,
+  Hand,
+  LogOut,
+  MessageCircle,
+  Octagon,
+  Plane,
+  RefreshCw,
+  ShoppingBasket,
+  Store,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  AIRPORT_RUNWAY,
+  CITY_BUILDINGS,
+  CITY_LOCATIONS,
+  ROAD_LINES_X,
+  ROAD_LINES_Y,
+  WORLD_SIZE,
+  createFarmAnimals,
+  createInitialPedestrians,
+  createInitialVehicles,
+  createWorkplaceNpcs,
+  resolveBuildingCollisions,
+} from '../game/cityWorld';
+import {
+  AIRPORT_APRON,
+  AIRPORT_BOUNDS,
+  AIRPORT_RUNWAY_CROSS,
+  BAY_BOUNDS,
+  DIRT_ROAD_POINTS,
+  getSurfacePhysics,
+  getTerrainSlope,
+  getTerrainSurface,
+} from '../game/terrain';
+import { INTERIORS, resolveInteriorCollisions } from '../game/interiors';
+import {
+  isoVectorToWorld,
+  renderInterior2D,
+  renderIsometricWorld,
+} from '../game/IsometricRenderer';
+import { ThreeWorldController } from '../game/ThreeWorldScene';
+import {
+  DISTRICTS,
+  ROLE_MISSIONS,
+  formatTurkishCash,
+  getAircraftById,
+  getProductById,
+  getRoleById,
+  getVehicleById,
+  getWeaponById,
+} from '../data/gameCatalog';
+import { lockLandscapeAndFullscreen } from '../utils/orientation';
+import { soundEngine } from '../utils/soundEngine';
+import {
+  BasketState,
+  CashierJobModal,
+  SupermarketCheckoutModal,
+  SupermarketShelfModal,
+} from './SupermarketModals';
+import { BuildingActivityModal } from './BuildingActivityModal';
+import { MissionWorkModal } from './MissionWorkModal';
+import type {
+  AnimState,
+  AnyVehicleType,
+  DistrictId,
+  FarmAnimal,
+  InteractiveLocation,
+  InteriorId,
+  InteriorNpc,
+  InteriorProp,
+  MissionStep,
+  NpcPedestrian,
+  PlayerProfile,
+  ProductId,
+  ProjectileTracer,
+  RoleId,
+  RoleMission,
+  RoomMember,
+  StoreProduct,
+  VehicleCustomization,
+  VehicleId,
+  WeaponId,
+  WeatherMode,
+  WorkplaceNpc,
+  WorldParticle,
+  WorldVehicle,
+} from '../types/game';
+
+export interface PlayableHudSnapshot {
+  speedKmh: number;
+  altitudeM: number;
+  gearDown: boolean;
+  isAircraft: boolean;
+  inVehicle: boolean;
+  vehicleName: string;
+  vehicleHealth: number;
+  activeMission: RoleMission | null;
+  stepIndex: number;
+  missionTimeLeft: number;
+  nearLocation: InteractiveLocation | null;
+  activeInteriorName: string | null;
+  basketCount: number;
+  health: number;
+  stamina: number;
+  energy: number;
+  wantedLevel: number;
+  districtName: string;
+  timeOfDay: number;
+  weather: Exclude<WeatherMode, 'auto'>;
+  selectedWeapon: WeaponId;
+  weaponAmmo: number;
+}
+
+interface PlayableWorldProps {
+  profile: PlayerProfile;
+  district: DistrictId;
+  roomId: string | null;
+  remoteMembers: RoomMember[];
+  isPaused: boolean;
+  onPauseToggle: () => void;
+  onMissionReward: (cashEarned: number, respectEarned: number, summary: string) => void;
+  onSelectRoleFromNpc?: (roleId: RoleId) => void;
+  onPurchaseBasket: (
+    storeId: 'a101' | 'bim',
+    basket: BasketState,
+    totalCost: number
+  ) => void;
+  onBuyDirectProduct: (productId: ProductId, cost: number, respectGain: number) => void;
+  onCashierSalary: (salary: number, customerName: string, storeName: string) => void;
+  onBarberService: (cost: number, respectGain: number) => void;
+  onPurchaseVehicle?: (vehicleId: VehicleId, price: number) => void;
+  onCustomizeVehicle?: (
+    vehicleId: VehicleId,
+    next: VehicleCustomization,
+    cost: number
+  ) => void;
+  onSelectWeapon?: (weaponId: WeaponId) => void;
+  onPurchaseWeapon?: (weaponId: WeaponId, price: number) => void;
+  onBuyAmmo?: (weaponId: WeaponId, cost: number, amount: number) => void;
+  onConsumeAmmo?: (weaponId: WeaponId, amount: number) => void;
+  onSpendCash: (amount: number, reason: string) => void;
+  onSyncLivePosition: (state: {
+    x: number;
+    y: number;
+    z: number;
+    angle: number;
+    inVehicle: boolean;
+    vehicleType: 'none' | AnyVehicleType;
+    animState: AnimState;
+    activeTaskTitle: string;
+  }) => void;
+  onHudUpdate: (hud: PlayableHudSnapshot) => void;
+  energyRef: React.MutableRefObject<number>;
+  healthRef: React.MutableRefObject<number>;
+}
+
+const initialMissionForRole = (roleId: PlayerProfile['selectedRole']) =>
+  ROLE_MISSIONS.find((m) => m.role === roleId) ?? ROLE_MISSIONS[0];
+
+export const PlayableWorld: React.FC<PlayableWorldProps> = ({
+  profile,
+  district,
+  roomId,
+  remoteMembers,
+  isPaused,
+  onPauseToggle,
+  onMissionReward,
+  onSelectRoleFromNpc,
+  onPurchaseBasket,
+  onBuyDirectProduct,
+  onCashierSalary,
+  onBarberService,
+  onPurchaseVehicle,
+  onCustomizeVehicle,
+  onSelectWeapon,
+  onPurchaseWeapon,
+  onBuyAmmo,
+  onConsumeAmmo,
+  onSpendCash,
+  onSyncLivePosition,
+  onHudUpdate,
+  energyRef,
+  healthRef,
+}) => {
+  const canvas2dRef = useRef<HTMLCanvasElement | null>(null);
+  const threeContainerRef = useRef<HTMLDivElement | null>(null);
+  const threeControllerRef = useRef<ThreeWorldController | null>(null);
+  const minimapRef = useRef<HTMLCanvasElement | null>(null);
+
+  const renderMode = profile.renderMode ?? '3d';
+  const spawn = DISTRICTS.find((d) => d.id === district) ?? DISTRICTS[0];
+  const initialMission = initialMissionForRole(profile.selectedRole);
+  const initialCustomColor = profile.vehicleCustomizations?.[profile.selectedVehicle]?.color;
+
+  const worldRef = useRef<{
+    player: {
+      x: number;
+      y: number;
+      z: number;
+      vz: number;
+      angle: number;
+      speed: number;
+      inVehicle: boolean;
+      isAircraft: boolean;
+      vehicleId: string | null;
+      walkPhase: number;
+      attackTimer: number;
+      hitTimer: number;
+      muzzleFlashTimer: number;
+      lastShotMs: number;
+      stamina: number;
+      wantedLevel: number;
+      wantedTimer: number;
+    };
+    camera: {
+      x: number;
+      y: number;
+      yaw: number;
+      pitch: number;
+      shake: number;
+    };
+    timeOfDay: number;
+    weatherTimer: number;
+    autoWeather: Exclude<WeatherMode, 'auto'>;
+    vehicles: WorldVehicle[];
+    pedestrians: NpcPedestrian[];
+    workplaceNpcs: WorkplaceNpc[];
+    farmAnimals: FarmAnimal[];
+    tracers: ProjectileTracer[];
+    particles: WorldParticle[];
+    remoteInterpolated: Map<
+      string,
+      RoomMember & { renderX: number; renderY: number; renderZ: number }
+    >;
+    activeInteriorId: InteriorId | null;
+    interiorPlayer: {
+      x: number;
+      y: number;
+      angle: number;
+      walkPhase: number;
+    };
+    interiorNpcs: InteriorNpc[];
+    isWorkingCashier: boolean;
+    keys: Set<string>;
+    joyVector: { x: number; y: number };
+    gasPressed: boolean;
+    brakePressed: boolean;
+    driftPressed: boolean;
+    climbPressed: boolean;
+    descendPressed: boolean;
+    missionIndex: number;
+    stepIndex: number;
+    activeMission: RoleMission;
+    missionTimeLeft: number;
+    sirenCooldown: number;
+    policeShotCooldown: number;
+    lastSyncTime: number;
+    lastSyncX: number;
+    lastSyncY: number;
+    lastSyncZ: number;
+    lastSyncVehicle: boolean;
+  }>({
+    player: {
+      x: spawn.spawnX,
+      y: spawn.spawnY,
+      z: 0,
+      vz: 0,
+      angle: -Math.PI * 0.5,
+      speed: 0,
+      inVehicle: false,
+      isAircraft: false,
+      vehicleId: null,
+      walkPhase: 0,
+      attackTimer: 0,
+      hitTimer: 0,
+      muzzleFlashTimer: 0,
+      lastShotMs: 0,
+      stamina: 100,
+      wantedLevel: 0,
+      wantedTimer: 0,
+    },
+    camera: {
+      x: spawn.spawnX,
+      y: spawn.spawnY,
+      yaw: -Math.PI * 0.5,
+      pitch: 0.42,
+      shake: 0,
+    },
+    timeOfDay: 16.2,
+    weatherTimer: 0,
+    autoWeather: 'gunesli',
+    vehicles: createInitialVehicles(profile.selectedVehicle, initialCustomColor),
+    pedestrians: createInitialPedestrians(),
+    workplaceNpcs: createWorkplaceNpcs(),
+    farmAnimals: createFarmAnimals(),
+    tracers: [],
+    particles: [],
+    remoteInterpolated: new Map(),
+    activeInteriorId: null,
+    interiorPlayer: { x: 340, y: 400, angle: -Math.PI / 2, walkPhase: 0 },
+    interiorNpcs: [],
+    isWorkingCashier: false,
+    keys: new Set(),
+    joyVector: { x: 0, y: 0 },
+    gasPressed: false,
+    brakePressed: false,
+    driftPressed: false,
+    climbPressed: false,
+    descendPressed: false,
+    missionIndex: 0,
+    stepIndex: 0,
+    activeMission: initialMission,
+    missionTimeLeft: initialMission.timeLimitSec ?? 180,
+    sirenCooldown: 0,
+    policeShotCooldown: 0,
+    lastSyncTime: 0,
+    lastSyncX: spawn.spawnX,
+    lastSyncY: spawn.spawnY,
+    lastSyncZ: 0,
+    lastSyncVehicle: false,
+  });
+
+  // Shopping basket inside supermarkets
+  const [basket, setBasket] = useState<BasketState>({});
+  const basketRef = useRef<BasketState>({});
+  useEffect(() => {
+    basketRef.current = basket;
+  }, [basket]);
+
+  // Local optimistic ammo map synced from profile so burst firing never glitches
+  const ammoCacheRef = useRef<Partial<Record<WeaponId, number>>>(profile.weaponAmmo ?? {});
+  useEffect(() => {
+    ammoCacheRef.current = { ...(profile.weaponAmmo ?? {}) };
+  }, [profile.weaponAmmo]);
+
+  // Left Virtual Joystick State
+  const joyPointerId = useRef<number | null>(null);
+  const joyBaseRef = useRef<HTMLDivElement | null>(null);
+  const [joyKnob, setJoyKnob] = useState({ x: 0, y: 0, active: false });
+
+  // Right-Side Touch Camera Drag State (completely decoupled from joystick & buttons!)
+  const camPointerId = useRef<number | null>(null);
+  const camPrevPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  // Contextual UI state
+  const [nearVehicle, setNearVehicle] = useState<WorldVehicle | null>(null);
+  const [isInVehicleUI, setIsInVehicleUI] = useState(false);
+  const [isInAircraftUI, setIsInAircraftUI] = useState(false);
+  const [nearMissionStep, setNearMissionStep] = useState(false);
+  const [nearLocation, setNearLocation] = useState<InteractiveLocation | null>(null);
+  const [nearWorkplaceNpc, setNearWorkplaceNpc] = useState<WorkplaceNpc | null>(null);
+  const [nearDoorBuilding, setNearDoorBuilding] = useState<{
+    interiorId: InteriorId;
+    label: string;
+  } | null>(null);
+  const [activeInteriorIdUI, setActiveInteriorIdUI] = useState<InteriorId | null>(null);
+  const [nearInteriorProp, setNearInteriorProp] = useState<InteriorProp | null>(null);
+  const [nearInteriorExit, setNearInteriorExit] = useState(false);
+  const [damageFlash, setDamageFlash] = useState(false);
+
+  // Interactive Interior, NPC Dialogue & Work Modals
+  const [shelfModal, setShelfModal] = useState<{
+    storeId: 'a101' | 'bim';
+    category: StoreProduct['category'] | 'all';
+  } | null>(null);
+  const [checkoutStoreId, setCheckoutStoreId] = useState<'a101' | 'bim' | null>(null);
+  const [cashierStoreId, setCashierStoreId] = useState<'a101' | 'bim' | null>(null);
+  const [buildingModalId, setBuildingModalId] = useState<InteriorId | null>(null);
+  const [activeWorkStep, setActiveWorkStep] = useState<MissionStep | null>(null);
+  const [npcDialogue, setNpcDialogue] = useState<WorkplaceNpc | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => {
+      setToastMsg((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  };
+
+  // Ambient sound lifecycle + clear stuck keys/pointers on window blur
+  useEffect(() => {
+    void lockLandscapeAndFullscreen();
+    if (profile.soundEnabled) {
+      soundEngine.startAmbient();
+    } else {
+      soundEngine.stopAmbient();
+    }
+    const clearInputsOnBlur = () => {
+      const w = worldRef.current;
+      w.keys.clear();
+      w.gasPressed = false;
+      w.brakePressed = false;
+      w.driftPressed = false;
+      w.climbPressed = false;
+      w.descendPressed = false;
+      w.joyVector = { x: 0, y: 0 };
+      joyPointerId.current = null;
+      camPointerId.current = null;
+    };
+    window.addEventListener('blur', clearInputsOnBlur);
+    return () => {
+      soundEngine.stopAmbient();
+      window.removeEventListener('blur', clearInputsOnBlur);
+    };
+  }, [profile.soundEnabled]);
+
+  // Mount / Unmount 3D ThreeWorldController when renderMode or graphicsQuality changes (role switches live!)
+  useEffect(() => {
+    if (renderMode !== '3d') {
+      if (threeControllerRef.current) {
+        threeControllerRef.current.dispose();
+        threeControllerRef.current = null;
+      }
+      return;
+    }
+
+    const container = threeContainerRef.current;
+    if (!container) return;
+
+    const controller = new ThreeWorldController(
+      container,
+      profile.graphicsQuality,
+      profile.selectedRole
+    );
+    threeControllerRef.current = controller;
+
+    return () => {
+      controller.dispose();
+      threeControllerRef.current = null;
+    };
+  }, [renderMode, profile.graphicsQuality]);
+
+  // Sync remote multiplayer members
+  useEffect(() => {
+    const map = worldRef.current.remoteInterpolated;
+    const activeIds = new Set(remoteMembers.map((m) => m.uid));
+    for (const existingUid of map.keys()) {
+      if (!activeIds.has(existingUid)) {
+        map.delete(existingUid);
+      }
+    }
+    for (const m of remoteMembers) {
+      if (m.uid === profile.uid) continue;
+      const prev = map.get(m.uid);
+      if (prev) {
+        map.set(m.uid, {
+          ...m,
+          renderX: prev.renderX,
+          renderY: prev.renderY,
+          renderZ: prev.renderZ,
+        });
+      } else {
+        map.set(m.uid, {
+          ...m,
+          renderX: m.x,
+          renderY: m.y,
+          renderZ: m.z ?? 0,
+        });
+      }
+    }
+  }, [remoteMembers, profile.uid]);
+
+  useEffect(() => {
+    const roleMission = initialMissionForRole(profile.selectedRole);
+    worldRef.current.activeMission = roleMission;
+    worldRef.current.missionIndex = 0;
+    worldRef.current.stepIndex = 0;
+    worldRef.current.missionTimeLeft = roleMission.timeLimitSec ?? 180;
+  }, [profile.selectedRole]);
+
+  useEffect(() => {
+    const mainVeh = worldRef.current.vehicles.find((v) => v.id === 'veh_player_main');
+    if (mainVeh) {
+      const def = getVehicleById(profile.selectedVehicle);
+      const customColor = profile.vehicleCustomizations?.[profile.selectedVehicle]?.color;
+      mainVeh.type = profile.selectedVehicle;
+      mainVeh.color = customColor || def.colorPrimary;
+    }
+  }, [profile.selectedVehicle, profile.vehicleCustomizations]);
+
+  const applyPlayerDamage = (amount: number, reason?: string) => {
+    const w = worldRef.current;
+    const nextHp = Math.max(0, healthRef.current - amount);
+    healthRef.current = nextHp;
+    w.player.hitTimer = 0.25;
+    w.camera.shake = Math.min(1, w.camera.shake + amount * 0.035);
+    setDamageFlash(true);
+    window.setTimeout(() => setDamageFlash(false), 180);
+
+    if (nextHp <= 0) {
+      if (w.player.inVehicle && w.player.vehicleId) {
+        const veh = w.vehicles.find((v) => v.id === w.player.vehicleId);
+        if (veh) {
+          veh.occupiedByPlayer = false;
+          veh.speed = 0;
+        }
+      }
+      w.player.inVehicle = false;
+      w.player.isAircraft = false;
+      w.player.vehicleId = null;
+      w.player.x = 915;
+      w.player.y = 1645;
+      w.player.z = 0;
+      w.player.vz = 0;
+      w.player.speed = 0;
+      w.player.wantedLevel = 0;
+      w.player.wantedTimer = 0;
+      w.activeInteriorId = null;
+      setActiveInteriorIdUI(null);
+      setIsInVehicleUI(false);
+      setIsInAircraftUI(false);
+
+      healthRef.current = 100;
+      energyRef.current = 100;
+      w.player.stamina = 100;
+      const hospitalFee = Math.min(profile.cash, 250);
+      if (hospitalFee > 0) {
+        onSpendCash(hospitalFee, 'Sağlık Ocağı Acil Müdahale');
+      }
+      showToast(
+        hospitalFee > 0
+          ? `Sağlık Ocağında tedavi edildin (-${formatTurkishCash(hospitalFee)})`
+          : 'Sağlık Ocağında iyileştirildin (+100 Can)'
+      );
+    } else if (reason) {
+      showToast(reason);
+    }
+  };
+
+  const triggerWantedLevel = (minStars: number, reason: string) => {
+    const w = worldRef.current;
+    const prev = w.player.wantedLevel;
+    const next = Math.min(5, Math.max(prev, minStars));
+    w.player.wantedLevel = next;
+    w.player.wantedTimer = 18 + next * 5;
+    if (next > prev) {
+      soundEngine.playSirenBlip();
+      showToast(`Aranma Seviyesi ${next} Yıldız! (${reason})`);
+    }
+  };
+
+  const enterInterior = (interiorId: InteriorId) => {
+    const def = INTERIORS[interiorId];
+    const w = worldRef.current;
+    w.activeInteriorId = interiorId;
+    w.interiorPlayer = {
+      x: def.spawnX,
+      y: def.spawnY,
+      angle: -Math.PI / 2,
+      walkPhase: 0,
+    };
+    w.interiorNpcs = def.npcs.map((n) => ({ ...n }));
+    w.isWorkingCashier = false;
+    setActiveInteriorIdUI(interiorId);
+    setNearInteriorProp(null);
+    setNearInteriorExit(false);
+    soundEngine.playDoorOpen();
+    showToast(`${def.name} içine girdin`);
+  };
+
+  const exitInterior = () => {
+    const w = worldRef.current;
+    if (!w.activeInteriorId) return;
+    const def = INTERIORS[w.activeInteriorId];
+    w.player.x = def.exteriorExitX;
+    w.player.y = def.exteriorExitY;
+    w.player.z = 0;
+    w.player.vz = 0;
+    w.player.angle = Math.PI / 2;
+    w.camera.x = def.exteriorExitX;
+    w.camera.y = def.exteriorExitY;
+    w.activeInteriorId = null;
+    w.interiorNpcs = [];
+    w.isWorkingCashier = false;
+    setActiveInteriorIdUI(null);
+    setNearInteriorProp(null);
+    setNearInteriorExit(false);
+    soundEngine.playDoorOpen();
+  };
+
+  const handleJump = () => {
+    const w = worldRef.current;
+    const p = w.player;
+    if (w.activeInteriorId || p.inVehicle || p.z > 0.6) return;
+    if (p.stamina < 6) return;
+    p.vz = 152;
+    p.z = 1;
+    p.stamina = Math.max(0, p.stamina - 6);
+    soundEngine.playJump();
+  };
+
+  const handleToggleVehicle = () => {
+    const w = worldRef.current;
+    const p = w.player;
+    if (w.activeInteriorId) return;
+
+    if (p.inVehicle && p.vehicleId) {
+      const veh = w.vehicles.find((v) => v.id === p.vehicleId);
+      if (veh) {
+        if (veh.isAircraft && veh.z > 15) {
+          showToast('Uçaktan inmek için önce piste iniş yap (ALÇAL)');
+          return;
+        }
+        veh.occupiedByPlayer = false;
+        veh.speed = 0;
+        veh.z = 0;
+        veh.pitch = 0;
+        veh.roll = 0;
+        veh.doorOpenTimer = 1.25;
+        const exitPos = resolveBuildingCollisions(
+          veh.x + Math.cos(veh.angle + Math.PI / 2) * (veh.isAircraft ? 54 : 38),
+          veh.y + Math.sin(veh.angle + Math.PI / 2) * (veh.isAircraft ? 54 : 38),
+          14
+        );
+        p.x = exitPos.x;
+        p.y = exitPos.y;
+      }
+      p.inVehicle = false;
+      p.isAircraft = false;
+      p.vehicleId = null;
+      p.z = 0;
+      p.vz = 0;
+      p.speed = 0;
+      setIsInVehicleUI(false);
+      setIsInAircraftUI(false);
+      soundEngine.playCarDoor();
+      return;
+    }
+
+    let bestVeh: WorldVehicle | null = null;
+    let bestDist = 118;
+    for (const v of w.vehicles) {
+      const d = Math.hypot(v.x - p.x, v.y - p.y);
+      const maxRange = v.isAircraft ? 118 : 95;
+      if (d < maxRange && d < bestDist) {
+        bestDist = d;
+        bestVeh = v;
+      }
+    }
+
+    if (bestVeh) {
+      if (bestVeh.health <= 5 && !bestVeh.isAircraft) {
+        showToast('Bu araç ağır hasarlı! Erdem Oto Serviste tamir ettir.');
+        return;
+      }
+      bestVeh.occupiedByPlayer = true;
+      bestVeh.isTraffic = false;
+      bestVeh.doorOpenTimer = 1.25;
+      p.inVehicle = true;
+      p.isAircraft = Boolean(bestVeh.isAircraft);
+      p.vehicleId = bestVeh.id;
+      p.x = bestVeh.x;
+      p.y = bestVeh.y;
+      p.z = bestVeh.z;
+      p.vz = 0;
+      p.angle = bestVeh.angle;
+      p.speed = 0;
+      setIsInVehicleUI(true);
+      setIsInAircraftUI(Boolean(bestVeh.isAircraft));
+      soundEngine.playCarDoor();
+
+      if (bestVeh.isPolice) {
+        triggerWantedLevel(2, 'Polis aracına binildi');
+      }
+      if (bestVeh.isAircraft) {
+        showToast('GAZ ile pistte hızlan, ardından YÜKSEL ile havalan!');
+      }
+    }
+  };
+
+  const handleToggleGear = () => {
+    const w = worldRef.current;
+    if (!w.player.vehicleId) return;
+    const veh = w.vehicles.find((v) => v.id === w.player.vehicleId);
+    if (veh && veh.isAircraft) {
+      if (veh.z <= 5 && veh.gearDown) {
+        showToast('İniş takımları yerdeyken kapatılamaz');
+        return;
+      }
+      veh.gearDown = !veh.gearDown;
+      soundEngine.playClick();
+      showToast(veh.gearDown ? 'İniş Takımları Açıldı' : 'İniş Takımları Kapatıldı');
+    }
+  };
+
+  const spawnParticleBurst = (
+    x: number,
+    y: number,
+    z: number,
+    count: number,
+    color: string,
+    speed = 70,
+    size = 3.2,
+    life = 0.45
+  ) => {
+    const w = worldRef.current;
+    for (let i = 0; i < count; i++) {
+      if (w.particles.length >= 160) break;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = speed * (0.35 + Math.random() * 0.85);
+      w.particles.push({
+        id: `pt_${Math.random().toString(36).slice(2, 8)}`,
+        x,
+        y,
+        z,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        vz: 20 + Math.random() * speed * 0.75,
+        life,
+        maxLife: life * (0.7 + Math.random() * 0.5),
+        size,
+        color,
+      });
+    }
+  };
+
+  const damageWorldVehicle = (veh: WorldVehicle, dmg: number) => {
+    const prevHp = veh.health;
+    veh.health = Math.max(0, veh.health - dmg);
+    if (prevHp > 0 && veh.health === 0) {
+      soundEngine.playExplosion();
+      worldRef.current.camera.shake = Math.min(1, worldRef.current.camera.shake + 0.7);
+      spawnParticleBurst(veh.x, veh.y, veh.z + 10, 26, '#F97316', 145, 7, 0.85);
+      spawnParticleBurst(veh.x, veh.y, veh.z + 16, 16, '#1E293B', 95, 9, 1.15);
+      triggerWantedLevel(Math.max(2, worldRef.current.player.wantedLevel + 1), 'Araç patlaması');
+      veh.speed = 0;
+    }
+  };
+
+  const handleCycleWeapon = () => {
+    const owned = profile.unlockedWeapons?.length ? profile.unlockedWeapons : (['yumruk'] as WeaponId[]);
+    if (owned.length <= 1) {
+      showToast('Yeni silahlar için Tez Av & Silah Bayiine uğra');
+      return;
+    }
+    const curr = profile.selectedWeapon ?? 'yumruk';
+    const idx = owned.indexOf(curr);
+    const next = owned[(idx + 1) % owned.length];
+    const wDef = getWeaponById(next);
+    soundEngine.playReload();
+    onSelectWeapon?.(next);
+    showToast(
+      wDef.isMelee
+        ? `${wDef.name} kuşanıldı`
+        : `${wDef.name} · Mermi: ${ammoCacheRef.current[next] ?? 0}`
+    );
+  };
+
+  const handleAttackOrShoot = () => {
+    const w = worldRef.current;
+    const p = w.player;
+    if (w.activeInteriorId || p.inVehicle) return;
+
+    const weaponId = profile.selectedWeapon ?? 'yumruk';
+    const wDef = getWeaponById(weaponId);
+    const nowMs = performance.now();
+    if (nowMs - p.lastShotMs < wDef.fireRateMs) return;
+
+    if (wDef.isMelee) {
+      if (p.stamina < 10) {
+        showToast('Kondisyon düşük, kısa süre soluklan');
+        return;
+      }
+      p.lastShotMs = nowMs;
+      p.attackTimer = 0.28;
+      p.stamina = Math.max(0, p.stamina - 10);
+      if (weaponId === 'sopa') {
+        soundEngine.playBatSwing();
+      } else {
+        soundEngine.playPunch();
+      }
+
+      let hitSomeone = false;
+      let hitPolice = false;
+      for (const ped of w.pedestrians) {
+        const dx = ped.x - p.x;
+        const dy = ped.y - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= wDef.range * 0.68 && dist > 0.01) {
+          hitSomeone = true;
+          if (ped.isPolice) hitPolice = true;
+          const force = weaponId === 'sopa' ? 360 : 250;
+          ped.knockVx = (dx / dist) * force;
+          ped.knockVy = (dy / dist) * force;
+          ped.hitTimer = weaponId === 'sopa' ? 0.75 : 0.55;
+          spawnParticleBurst(ped.x, ped.y, 18, 5, '#FBBF24', 55, 2.5, 0.3);
+        }
+      }
+      for (const veh of w.vehicles) {
+        if (veh.id === p.vehicleId) continue;
+        if (Math.hypot(veh.x - p.x, veh.y - p.y) <= wDef.range * 0.85) {
+          damageWorldVehicle(veh, wDef.damage * 0.25);
+          spawnParticleBurst(veh.x, veh.y, 14, 5, '#F59E0B', 65, 2.8, 0.3);
+        }
+      }
+
+      if (hitPolice) {
+        triggerWantedLevel(Math.max(2, p.wantedLevel + 1), 'Polis memuruna müdahale');
+      } else if (hitSomeone) {
+        triggerWantedLevel(Math.max(1, p.wantedLevel), 'Sokak kavgası');
+      }
+      return;
+    }
+
+    // Firearm Firing
+    const currentAmmo = ammoCacheRef.current[weaponId] ?? 0;
+    if (currentAmmo <= 0) {
+      soundEngine.playClick();
+      p.lastShotMs = nowMs;
+      showToast(`${wDef.name} mermisi tükendi! Silahçıdan mermi al.`);
+      return;
+    }
+
+    p.lastShotMs = nowMs;
+    p.attackTimer = 0.16;
+    p.muzzleFlashTimer = 0.09;
+    w.camera.shake = Math.min(1, w.camera.shake + (weaponId === 'pompali' || weaponId === 'keskin' ? 0.28 : 0.1));
+    ammoCacheRef.current[weaponId] = Math.max(0, currentAmmo - 1);
+    onConsumeAmmo?.(weaponId, 1);
+    soundEngine.playGunshot(
+      weaponId === 'pompali'
+        ? 'shotgun'
+        : weaponId === 'otomatik'
+        ? 'rifle'
+        : weaponId === 'keskin'
+        ? 'sniper'
+        : 'pistol'
+    );
+
+    const startX = p.x + Math.cos(p.angle) * 14;
+    const startY = p.y + Math.sin(p.angle) * 14;
+    const startZ = p.z + 18;
+    spawnParticleBurst(startX, startY, startZ, 4, '#FEF08A', 45, 2.2, 0.16);
+
+    let hitPed = false;
+    let hitPolice = false;
+    let hitVeh = false;
+
+    for (let i = 0; i < wDef.pellets; i++) {
+      const ang = p.angle + (Math.random() - 0.5) * wDef.spread;
+      const dirX = Math.cos(ang);
+      const dirY = Math.sin(ang);
+
+      let bestDist = wDef.range;
+      let hitTargetPed: NpcPedestrian | null = null;
+      let hitTargetVeh: WorldVehicle | null = null;
+
+      for (const ped of w.pedestrians) {
+        const vx = ped.x - startX;
+        const vy = ped.y - startY;
+        const proj = vx * dirX + vy * dirY;
+        if (proj <= 0 || proj >= bestDist) continue;
+        const perp = Math.abs(vx * dirY - vy * dirX);
+        if (perp <= 16) {
+          bestDist = proj;
+          hitTargetPed = ped;
+          hitTargetVeh = null;
+        }
+      }
+
+      for (const veh of w.vehicles) {
+        if (veh.id === p.vehicleId) continue;
+        const vx = veh.x - startX;
+        const vy = veh.y - startY;
+        const proj = vx * dirX + vy * dirY;
+        if (proj <= 0 || proj >= bestDist) continue;
+        const perp = Math.abs(vx * dirY - vy * dirX);
+        if (perp <= (veh.isAircraft ? 32 : 22)) {
+          bestDist = proj;
+          hitTargetVeh = veh;
+          hitTargetPed = null;
+        }
+      }
+
+      const endX = startX + dirX * bestDist;
+      const endY = startY + dirY * bestDist;
+      const endZ = Math.max(4, p.z + 16);
+
+      w.tracers.push({
+        id: `tr_${Math.random().toString(36).slice(2, 8)}`,
+        x1: startX,
+        y1: startY,
+        z1: startZ,
+        x2: endX,
+        y2: endY,
+        z2: endZ,
+        life: 0.14,
+        maxLife: 0.14,
+        color: weaponId === 'keskin' ? '#FBBF24' : '#FEF08A',
+      });
+
+      if (hitTargetPed) {
+        hitPed = true;
+        if (hitTargetPed.isPolice) hitPolice = true;
+        hitTargetPed.knockVx = dirX * (210 + wDef.damage * 2.2);
+        hitTargetPed.knockVy = dirY * (210 + wDef.damage * 2.2);
+        hitTargetPed.hitTimer = 0.7;
+        spawnParticleBurst(endX, endY, 16, 6, '#EF4444', 65, 2.8, 0.35);
+      } else if (hitTargetVeh) {
+        hitVeh = true;
+        damageWorldVehicle(hitTargetVeh, wDef.damage * 0.45);
+        spawnParticleBurst(endX, endY, 14, 6, '#F59E0B', 75, 3.0, 0.35);
+      }
+    }
+
+    if (hitPolice) {
+      triggerWantedLevel(Math.max(3, p.wantedLevel + 1), 'Polise ateş açıldı');
+    } else if (hitPed) {
+      triggerWantedLevel(Math.max(2, p.wantedLevel), 'Silahlı saldırı');
+    } else if (hitVeh) {
+      triggerWantedLevel(Math.max(1, p.wantedLevel), 'Araca ateş edildi');
+    } else {
+      triggerWantedLevel(Math.max(1, p.wantedLevel), 'Şehirde silah sesi');
+    }
+  };
+
+  const advanceMissionStep = () => {
+    const w = worldRef.current;
+    const roleDef = getRoleById(profile.selectedRole);
+    const mission = w.activeMission;
+    soundEngine.playCashReward();
+
+    if (w.stepIndex + 1 < mission.steps.length) {
+      w.stepIndex += 1;
+      const nextStep = mission.steps[w.stepIndex];
+      showToast(`Adım tamamlandı. Yeni hedef: ${nextStep.locationName}`);
+      return;
+    }
+
+    const inTimeBonus = w.missionTimeLeft > 0 ? 1.25 : 1.0;
+    const cashEarned = Math.round(mission.cashReward * roleDef.rewardMultiplier * inTimeBonus);
+    const respectEarned = mission.respectReward + (w.missionTimeLeft > 0 ? 25 : 0);
+
+    w.stepIndex = 0;
+    const matchingMissions = ROLE_MISSIONS.filter((m) => m.role === profile.selectedRole);
+    if (matchingMissions.length > 0) {
+      w.missionIndex = (w.missionIndex + 1) % matchingMissions.length;
+      w.activeMission = matchingMissions[w.missionIndex];
+    }
+    w.missionTimeLeft = w.activeMission.timeLimitSec ?? 180;
+
+    onMissionReward(
+      cashEarned,
+      respectEarned,
+      `${mission.title} tamamlandı (+${formatTurkishCash(cashEarned)})`
+    );
+    showToast(
+      inTimeBonus > 1
+        ? `Zaman Bonusu ile Tamamlandı! +${formatTurkishCash(cashEarned)}`
+        : `Görev Tamamlandı! +${formatTurkishCash(cashEarned)}`
+    );
+  };
+
+  const handleInteract = () => {
+    const w = worldRef.current;
+    const p = w.player;
+    const roleDef = getRoleById(profile.selectedRole);
+
+    if (profile.soundEnabled) {
+      soundEngine.startAmbient();
+    }
+
+    // 1. Inside an enterable building
+    if (w.activeInteriorId) {
+      if (nearInteriorExit) {
+        exitInterior();
+        return;
+      }
+      if (nearInteriorProp) {
+        const action = nearInteriorProp.interactiveAction;
+        if (w.activeInteriorId === 'a101' || w.activeInteriorId === 'bim') {
+          const storeId = w.activeInteriorId;
+          if (action === 'shelf') {
+            soundEngine.playClick();
+            setShelfModal({
+              storeId,
+              category: nearInteriorProp.productCategories?.[0] ?? 'all',
+            });
+            return;
+          }
+          if (action === 'checkout') {
+            soundEngine.playClick();
+            setCheckoutStoreId(storeId);
+            return;
+          }
+          if (action === 'cashier_job') {
+            soundEngine.playClick();
+            w.isWorkingCashier = true;
+            setCashierStoreId(storeId);
+            return;
+          }
+        }
+        if (
+          action === 'rest' ||
+          action === 'barber' ||
+          action === 'restaurant' ||
+          action === 'garage' ||
+          action === 'garage_custom' ||
+          action === 'shop' ||
+          action === 'poultry' ||
+          action === 'dealer' ||
+          action === 'gunshop' ||
+          action === 'mosque' ||
+          action === 'clinic'
+        ) {
+          soundEngine.playClick();
+          setBuildingModalId(w.activeInteriorId);
+          return;
+        }
+      }
+      return;
+    }
+
+    // 2. Near an enterable building door (must be on foot)
+    if (!p.inVehicle && nearDoorBuilding) {
+      enterInterior(nearDoorBuilding.interiorId);
+      return;
+    }
+
+    // 3. Active Mission Step
+    const mission = w.activeMission;
+    const currentStep = mission.steps[w.stepIndex];
+    if (currentStep && Math.hypot(p.x - currentStep.targetX, p.y - currentStep.targetY) <= 112) {
+      if (currentStep.workType && currentStep.workType !== 'none') {
+        soundEngine.playClick();
+        setActiveWorkStep(currentStep);
+        return;
+      }
+      advanceMissionStep();
+      return;
+    }
+
+    // 4. Nearby Named Workplace NPC (Erdem, Lütfi, Battal, Ali Varış, Mustafa, Muammer, Polat, Orhan, Selim, Muhterem, Airport staff)
+    if (!p.inVehicle && nearWorkplaceNpc) {
+      soundEngine.playClick();
+      setNpcDialogue(nearWorkplaceNpc);
+      return;
+    }
+
+    // 5. City Location Action
+    if (nearLocation) {
+      if (nearLocation.kind === 'hospital') {
+        healthRef.current = 100;
+        energyRef.current = Math.min(100, energyRef.current + 50);
+        p.wantedLevel = 0;
+        p.wantedTimer = 0;
+        soundEngine.playMissionSuccess();
+        showToast('Sağlık Ocağı: Canın %100 yenilendi!');
+        return;
+      }
+      if (nearLocation.kind === 'garage') {
+        soundEngine.playClick();
+        setBuildingModalId('garaj');
+        return;
+      }
+      if (nearLocation.kind === 'dealer') {
+        soundEngine.playClick();
+        setBuildingModalId('oto_galeri');
+        return;
+      }
+      if (nearLocation.kind === 'gunshop') {
+        soundEngine.playClick();
+        setBuildingModalId('silahci');
+        return;
+      }
+      if (nearLocation.kind === 'poultry') {
+        soundEngine.playClick();
+        setBuildingModalId('tavukcu');
+        return;
+      }
+      if (nearLocation.kind === 'mosque') {
+        soundEngine.playClick();
+        setBuildingModalId('cami');
+        return;
+      }
+      if (nearLocation.kind === 'gas') {
+        energyRef.current = Math.min(100, energyRef.current + 25);
+        soundEngine.playCashReward();
+        showToast('Yozgat Akaryakıt: Yakıt ve lastik kontrolü yapıldı (+25 Enerji)');
+        return;
+      }
+      soundEngine.playCashReward();
+      const quickCash = Math.round(680 * roleDef.rewardMultiplier);
+      onMissionReward(
+        quickCash,
+        22,
+        `${nearLocation.name} saha işlemi (+${formatTurkishCash(quickCash)})`
+      );
+      showToast(`${nearLocation.name}: +${formatTurkishCash(quickCash)} kazanıldı`);
+    }
+  };
+
+  const handleUpdateBasket = (productId: ProductId, delta: number) => {
+    setBasket((prev) => {
+      const nextQty = Math.max(0, (prev[productId] || 0) + delta);
+      const copy = { ...prev };
+      if (nextQty === 0) {
+        delete copy[productId];
+      } else {
+        copy[productId] = nextQty;
+      }
+      return copy;
+    });
+  };
+
+  const handleConfirmPurchase = () => {
+    if (!checkoutStoreId) return;
+    const totalCost = Object.entries(basket).reduce((sum, [pid, qty]) => {
+      const prod = getProductById(pid as ProductId);
+      const price = checkoutStoreId === 'a101' ? prod.a101Price : prod.bimPrice;
+      return sum + price * (qty || 0);
+    }, 0);
+
+    if (totalCost <= 0 || profile.cash < totalCost) return;
+    soundEngine.playCashReward();
+    onPurchaseBasket(checkoutStoreId, basket, totalCost);
+    setBasket({});
+    setCheckoutStoreId(null);
+    showToast(`Alışveriş tamamlandı! Ürünler çantana eklendi (-${formatTurkishCash(totalCost)})`);
+  };
+
+  const handleSpawnGarageVehicle = (vehicleId: VehicleId) => {
+    const w = worldRef.current;
+    const def = getVehicleById(vehicleId);
+    const customColor = profile.vehicleCustomizations?.[vehicleId]?.color;
+    const mainVeh = w.vehicles.find((v) => v.id === 'veh_player_main');
+    if (mainVeh) {
+      mainVeh.type = vehicleId;
+      mainVeh.color = customColor || def.colorPrimary;
+      mainVeh.x = 1320;
+      mainVeh.y = 1860;
+      mainVeh.z = 0;
+      mainVeh.speed = 0;
+      mainVeh.health = 100;
+      mainVeh.occupiedByPlayer = false;
+    }
+    soundEngine.playCarDoor();
+    showToast(`${def.name} Erdem Oto Servis önüne çıkarıldı (%100 Sağlam)`);
+  };
+
+  const handleRepairActiveVehicle = (cost: number) => {
+    if (cost > 0 && profile.cash < cost) return;
+    const w = worldRef.current;
+    const targetVeh =
+      w.vehicles.find((v) => v.id === w.player.vehicleId) ??
+      w.vehicles.find((v) => v.id === 'veh_player_main');
+    if (targetVeh) {
+      targetVeh.health = 100;
+    }
+    if (cost > 0) {
+      onSpendCash(cost, 'Erdem Oto Servis Araç Tamiri');
+    }
+    showToast('Aracın tamamen onarıldı (%100 Dayanıklılık)');
+  };
+
+  const modalOpen = Boolean(
+    shelfModal ||
+      checkoutStoreId ||
+      cashierStoreId ||
+      buildingModalId ||
+      activeWorkStep ||
+      npcDialogue
+  );
+
+  // Stable refs so keyboard & RAF effects never re-subscribe 60x/sec
+  const runtimeRef = useRef({
+    profile,
+    roomId,
+    isPaused,
+    modalOpen,
+    onPauseToggle,
+    onHudUpdate,
+    onSyncLivePosition,
+  });
+  runtimeRef.current = {
+    profile,
+    roomId,
+    isPaused,
+    modalOpen,
+    onPauseToggle,
+    onHudUpdate,
+    onSyncLivePosition,
+  };
+
+  const actionsRef = useRef({
+    handleInteract,
+    handleToggleVehicle,
+    handleToggleGear,
+    handleJump,
+    handleAttackOrShoot,
+    handleCycleWeapon,
+    onPauseToggle,
+  });
+  actionsRef.current = {
+    handleInteract,
+    handleToggleVehicle,
+    handleToggleGear,
+    handleJump,
+    handleAttackOrShoot,
+    handleCycleWeapon,
+    onPauseToggle,
+  };
+
+  // Keyboard bindings (stable [] deps)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      worldRef.current.keys.add(key);
+      if (key === 'e' || key === 'f') {
+        actionsRef.current.handleInteract();
+      } else if (key === 'v') {
+        actionsRef.current.handleToggleVehicle();
+      } else if (key === 'g') {
+        actionsRef.current.handleToggleGear();
+      } else if (key === 'q') {
+        actionsRef.current.handleCycleWeapon();
+      } else if (key === ' ') {
+        if (!worldRef.current.player.inVehicle && !worldRef.current.activeInteriorId) {
+          e.preventDefault();
+          actionsRef.current.handleJump();
+        }
+      } else if (key === 'j') {
+        actionsRef.current.handleAttackOrShoot();
+      } else if (key === 'escape') {
+        actionsRef.current.onPauseToggle();
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      worldRef.current.keys.delete(e.key.toLowerCase());
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, []);
+
+  // Unified Simulation Loop (shared across 2D and 3D modes, stable [] deps)
+  useEffect(() => {
+    let rafId = 0;
+    let lastTime = performance.now();
+    let hudTick = 0;
+
+    const loop = (now: number) => {
+      rafId = requestAnimationFrame(loop);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      const rt = runtimeRef.current;
+      const curProfile = rt.profile;
+      const curRenderMode = curProfile.renderMode ?? '3d';
+      const w = worldRef.current;
+      const p = w.player;
+      const roleDef = getRoleById(curProfile.selectedRole);
+      const anyPaused = rt.isPaused || rt.modalOpen;
+
+      if (!anyPaused) {
+        // Day/Night & Dynamic Weather Clock
+        w.timeOfDay = (w.timeOfDay + dt * 0.14) % 24;
+        w.weatherTimer += dt;
+        if (w.weatherTimer >= 55) {
+          w.weatherTimer = 0;
+          const seq: Array<Exclude<WeatherMode, 'auto'>> = ['gunesli', 'sisli', 'yagmurlu'];
+          const idx = seq.indexOf(w.autoWeather);
+          w.autoWeather = seq[(idx + 1) % seq.length];
+        }
+
+        if (w.missionTimeLeft > 0) {
+          w.missionTimeLeft = Math.max(0, w.missionTimeLeft - dt);
+        }
+
+        p.attackTimer = Math.max(0, p.attackTimer - dt);
+        p.hitTimer = Math.max(0, p.hitTimer - dt);
+        p.muzzleFlashTimer = Math.max(0, p.muzzleFlashTimer - dt);
+        w.camera.shake = Math.max(0, w.camera.shake - dt * 2.5);
+        w.sirenCooldown = Math.max(0, w.sirenCooldown - dt);
+        w.policeShotCooldown = Math.max(0, w.policeShotCooldown - dt);
+        if (p.attackTimer === 0) {
+          p.stamina = Math.min(100, p.stamina + dt * 12);
+        }
+        for (const v of w.vehicles) {
+          if (v.doorOpenTimer > 0) {
+            v.doorOpenTimer = Math.max(0, v.doorOpenTimer - dt);
+          }
+        }
+
+        // Decay tracers & simulate particles
+        for (let i = w.tracers.length - 1; i >= 0; i--) {
+          w.tracers[i].life -= dt;
+          if (w.tracers[i].life <= 0) w.tracers.splice(i, 1);
+        }
+        for (let i = w.particles.length - 1; i >= 0; i--) {
+          const pt = w.particles[i];
+          pt.life -= dt;
+          if (pt.life <= 0) {
+            w.particles.splice(i, 1);
+            continue;
+          }
+          pt.x += pt.vx * dt;
+          pt.y += pt.vy * dt;
+          pt.z = Math.max(0, pt.z + pt.vz * dt);
+          pt.vz -= 160 * dt;
+        }
+
+        // Joystick + Keyboard Unified Direction Input (sx: left=-1/right=+1, sy: forward=-1/backward=+1)
+        let sx = w.joyVector.x;
+        let sy = w.joyVector.y;
+        if (w.keys.has('w') || w.keys.has('arrowup')) sy -= 1;
+        if (w.keys.has('s') || w.keys.has('arrowdown')) sy += 1;
+        if (w.keys.has('a') || w.keys.has('arrowleft')) sx -= 1;
+        if (w.keys.has('d') || w.keys.has('arrowright')) sx += 1;
+
+        const inputMag = Math.hypot(sx, sy);
+        if (inputMag > 1) {
+          sx /= inputMag;
+          sy /= inputMag;
+        }
+
+        const gas = w.gasPressed || w.keys.has('w') || w.keys.has('arrowup');
+        const brake = w.brakePressed || w.keys.has('s') || w.keys.has('arrowdown') || w.keys.has(' ');
+        const climb = w.climbPressed || w.keys.has('shift');
+        const descend = w.descendPressed || w.keys.has('control') || w.keys.has('c');
+
+        if (w.activeInteriorId) {
+          // Interior Walking
+          const interior = INTERIORS[w.activeInteriorId];
+          const ip = w.interiorPlayer;
+          const speed = 158;
+          if (Math.hypot(sx, sy) > 0.08) {
+            const ang = Math.atan2(sy, sx);
+            ip.angle = ang;
+            ip.walkPhase += dt * 11;
+            const resolved = resolveInteriorCollisions(
+              interior,
+              ip.x + Math.cos(ang) * speed * dt,
+              ip.y + Math.sin(ang) * speed * dt,
+              14
+            );
+            ip.x = resolved.x;
+            ip.y = resolved.y;
+          }
+
+          for (const npc of w.interiorNpcs) {
+            if (npc.role !== 'customer') continue;
+            npc.waitTimer -= dt;
+            if (npc.waitTimer <= 0) {
+              npc.waitTimer = 3.5 + Math.random() * 4;
+              npc.targetX = 180 + Math.random() * (interior.width - 280);
+              npc.targetY = 135 + Math.random() * (interior.height - 230);
+            }
+            const dx = npc.targetX - npc.x;
+            const dy = npc.targetY - npc.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 6) {
+              npc.x += (dx / dist) * 42 * dt;
+              npc.y += (dy / dist) * 42 * dt;
+            }
+          }
+        } else if (p.inVehicle && p.vehicleId) {
+          const veh = w.vehicles.find((v) => v.id === p.vehicleId);
+          if (veh && veh.isAircraft) {
+            // Flyable Aircraft Simulation
+            const airDef = getAircraftById(veh.type);
+            const maxAirSpd = airDef.maxSpeed;
+
+            if (gas) {
+              p.speed = Math.min(maxAirSpd, p.speed + airDef.acceleration * dt);
+            } else if (brake) {
+              const minSpd = veh.z > 4 ? 140 : -75;
+              p.speed = Math.max(minSpd, p.speed - airDef.acceleration * 1.15 * dt);
+            } else {
+              const glideFloor = veh.z > 5 ? 165 : 0;
+              if (p.speed > glideFloor) {
+                p.speed = Math.max(glideFloor, p.speed - 45 * dt);
+              } else {
+                p.speed *= Math.pow(0.35, dt);
+              }
+            }
+
+            const steer = Math.abs(sx) > 0.08 ? sx : 0;
+            if (Math.abs(p.speed) > 12) {
+              p.angle += steer * airDef.turnRate * dt;
+            }
+            veh.roll = steer * 0.36 * Math.min(1, p.speed / 180);
+
+            if (climb && p.speed >= airDef.takeoffSpeed * 0.72) {
+              veh.z = Math.min(280, veh.z + 68 * dt);
+              veh.pitch = 0.22;
+            } else if (descend && veh.z > 0) {
+              veh.z = Math.max(0, veh.z - 62 * dt);
+              veh.pitch = -0.18;
+              if (veh.z === 0 && !veh.gearDown) {
+                veh.gearDown = true;
+              }
+            } else {
+              veh.pitch *= Math.pow(0.08, dt);
+              if (veh.z > 0 && p.speed < airDef.takeoffSpeed * 0.65) {
+                veh.z = Math.max(0, veh.z - 42 * dt);
+              }
+            }
+
+            const nx = p.x + Math.cos(p.angle) * p.speed * dt;
+            const ny = p.y + Math.sin(p.angle) * p.speed * dt;
+            const col = resolveBuildingCollisions(nx, ny, 34, veh.z);
+            if (col.hit && veh.z < 12 && Math.abs(p.speed) > 130) {
+              soundEngine.playCrash(0.8);
+              veh.health = Math.max(10, veh.health - 15);
+              applyPlayerDamage(12);
+              p.speed *= 0.35;
+            }
+            p.x = col.x;
+            p.y = col.y;
+            p.z = veh.z;
+            veh.x = p.x;
+            veh.y = p.y;
+            veh.angle = p.angle;
+            veh.speed = p.speed;
+          } else if (veh) {
+            // Ground Vehicle Physics with Upgrades, Suspension Pitch, Two-Wheel Lean, Slope & Collisions
+            const vehDef = getVehicleById(veh.type);
+            const cust = curProfile.vehicleCustomizations?.[vehDef.id];
+            const engineMult = 1 + ((cust?.engineLevel ?? 1) - 1) * 0.14;
+            const brakeMult = 1 + ((cust?.brakeLevel ?? 1) - 1) * 0.18;
+            const handlingMult = 1 + ((cust?.handlingLevel ?? 1) - 1) * 0.13;
+
+            const surface = getTerrainSurface(p.x, p.y);
+            const surfPhys = getSurfacePhysics(surface);
+            const slope = getTerrainSlope(p.x, p.y);
+            const slopeAlong = Math.cos(p.angle) * slope.gx + Math.sin(p.angle) * slope.gy;
+            const handbrake = w.driftPressed || w.keys.has(' ');
+
+            const healthFactor = veh.health < 45 ? 0.65 : 1.0;
+            const maxSpd =
+              vehDef.maxSpeed * engineMult * roleDef.speedBonus * surfPhys.speedMultiplier * healthFactor;
+            const effAccel = vehDef.acceleration * engineMult * (1450 / Math.max(220, vehDef.mass)) * surfPhys.grip;
+
+            if (gas && !handbrake) {
+              p.speed = Math.min(maxSpd, p.speed + effAccel * dt);
+              veh.pitch += (vehDef.suspensionTravel * 0.045 - veh.pitch) * Math.min(1, dt * 7);
+            } else if (handbrake) {
+              p.speed *= Math.pow(0.28, dt);
+              veh.pitch += (-vehDef.suspensionTravel * 0.055 - veh.pitch) * Math.min(1, dt * 8);
+            } else if (brake) {
+              if (p.speed > 10) {
+                p.speed = Math.max(0, p.speed - vehDef.braking * brakeMult * surfPhys.grip * dt);
+                veh.pitch += (-vehDef.suspensionTravel * 0.065 - veh.pitch) * Math.min(1, dt * 9);
+              } else {
+                p.speed = Math.max(-135, p.speed - effAccel * 0.9 * dt);
+                veh.pitch += (-vehDef.suspensionTravel * 0.035 - veh.pitch) * Math.min(1, dt * 7);
+              }
+            } else {
+              p.speed *= Math.pow(surfPhys.drag, dt);
+              if (Math.abs(p.speed) < 3) p.speed = 0;
+              veh.pitch *= Math.pow(0.05, dt);
+            }
+
+            // Uphill drag / downhill acceleration
+            p.speed -= slopeAlong * 195 * dt;
+
+            let steerVal = 0;
+            const driftBoost = handbrake && Math.abs(p.speed) > 90 ? 1.44 : 1.0;
+            if (curRenderMode === '3d') {
+              // Steering ONLY turns vehicle; camera yaw remains independent!
+              steerVal = Math.abs(sx) > 0.08 ? sx : 0;
+              const speedFactor = Math.min(1, Math.abs(p.speed) / 70 + 0.3);
+              const revDir = p.speed < -5 ? -1 : 1;
+              const steerGrip = Math.min(1.2, vehDef.grip * handlingMult * surfPhys.grip);
+              p.angle += steerVal * vehDef.handling * 0.9 * speedFactor * steerGrip * revDir * driftBoost * dt;
+            } else {
+              const worldInput = isoVectorToWorld(sx, sy);
+              if (Math.hypot(worldInput.wx, worldInput.wy) > 0.14) {
+                const targetAngle = Math.atan2(worldInput.wy, worldInput.wx);
+                let diff = targetAngle - p.angle;
+                while (diff > Math.PI) diff -= Math.PI * 2;
+                while (diff < -Math.PI) diff += Math.PI * 2;
+                steerVal = Math.max(-1, Math.min(1, diff * 2));
+                p.angle += diff * Math.min(1, vehDef.handling * handlingMult * driftBoost * dt * 2.1);
+                if (!gas && !brake && !handbrake && Math.abs(p.speed) < 120) {
+                  p.speed = Math.min(maxSpd * 0.72, p.speed + effAccel * 0.75 * dt);
+                }
+              }
+            }
+
+            // Tire smoke & dirt dust particles on drift / off-road
+            if (
+              Math.abs(p.speed) > 95 &&
+              ((handbrake && Math.abs(steerVal) > 0.2) || surface === 'dirt') &&
+              Math.random() < 0.45 &&
+              w.particles.length < 150
+            ) {
+              const dustColor = surface === 'dirt' ? '#9A7B56' : '#CBD5E1';
+              w.particles.push({
+                id: `skid_${Math.random().toString(36).slice(2, 8)}`,
+                x: p.x - Math.cos(p.angle) * 18 + (Math.random() - 0.5) * 10,
+                y: p.y - Math.sin(p.angle) * 18 + (Math.random() - 0.5) * 10,
+                z: 2,
+                vx: (Math.random() - 0.5) * 28,
+                vy: (Math.random() - 0.5) * 28,
+                vz: 14 + Math.random() * 14,
+                life: 0.45,
+                maxLife: 0.45,
+                size: 4.5,
+                color: dustColor,
+              });
+            }
+
+            // Realistic lean for motorcycles & bicycles, subtle body roll for cars/SUVs
+            if (vehDef.vehicleClass === 'motorcycle' || vehDef.vehicleClass === 'bicycle') {
+              const targetRoll = -steerVal * 0.42 * Math.min(1, Math.abs(p.speed) / 145);
+              veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 8);
+            } else {
+              const targetRoll = steerVal * (handbrake ? 0.09 : 0.055) * vehDef.suspensionTravel * Math.min(1, Math.abs(p.speed) / 180);
+              veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 7);
+            }
+
+            const prevSpeed = Math.abs(p.speed);
+            const nx = p.x + Math.cos(p.angle) * p.speed * dt;
+            const ny = p.y + Math.sin(p.angle) * p.speed * dt;
+            const vehRadius =
+              vehDef.vehicleClass === 'bicycle' || vehDef.vehicleClass === 'motorcycle' ? 14 : 22;
+            const col = resolveBuildingCollisions(nx, ny, vehRadius, 0);
+            if (col.hit) {
+              if (prevSpeed > 110) {
+                const impactRatio = Math.min(1, (prevSpeed - 110) / 260);
+                soundEngine.playCrash(impactRatio);
+                veh.health = Math.max(5, veh.health - Math.round(7 + impactRatio * 20));
+                applyPlayerDamage(Math.round(3 + impactRatio * 12));
+              }
+              p.speed *= -0.25;
+            }
+
+            p.x = col.x;
+            p.y = col.y;
+            p.z = 0;
+            veh.x = p.x;
+            veh.y = p.y;
+            veh.z = 0;
+            veh.angle = p.angle;
+            veh.speed = p.speed;
+
+            // Vehicle-to-Vehicle Collisions
+            for (const other of w.vehicles) {
+              if (other.id === veh.id || other.isAircraft) continue;
+              const dx = p.x - other.x;
+              const dy = p.y - other.y;
+              const dist = Math.hypot(dx, dy);
+              const minSep = vehRadius + 19;
+              if (dist < minSep && dist > 0.01) {
+                const overlap = minSep - dist;
+                p.x += (dx / dist) * overlap * 0.55;
+                p.y += (dy / dist) * overlap * 0.55;
+                other.x -= (dx / dist) * overlap * 0.45;
+                other.y -= (dy / dist) * overlap * 0.45;
+                veh.x = p.x;
+                veh.y = p.y;
+                if (prevSpeed > 90) {
+                  const intensity = Math.min(1, prevSpeed / 310);
+                  soundEngine.playCrash(intensity);
+                  veh.health = Math.max(0, veh.health - Math.round(5 + intensity * 16));
+                  other.health = Math.max(0, other.health - Math.round(5 + intensity * 14));
+                  applyPlayerDamage(Math.round(2 + intensity * 9));
+                  p.speed *= 0.35;
+                  if (other.isPolice) {
+                    triggerWantedLevel(Math.max(2, p.wantedLevel), 'Polis aracına çarpıldı');
+                  } else if (prevSpeed > 185) {
+                    triggerWantedLevel(Math.max(1, p.wantedLevel), 'Trafik kazası');
+                  }
+                }
+              }
+            }
+
+            // Vehicle hitting pedestrians
+            if (prevSpeed > 80) {
+              for (const ped of w.pedestrians) {
+                const dx = ped.x - p.x;
+                const dy = ped.y - p.y;
+                const dist = Math.hypot(dx, dy);
+                if (dist < 29 && dist > 0.01) {
+                  ped.knockVx = (dx / dist) * 280;
+                  ped.knockVy = (dy / dist) * 280;
+                  ped.hitTimer = 0.7;
+                  triggerWantedLevel(
+                    ped.isPolice ? Math.max(3, p.wantedLevel + 1) : Math.max(1, p.wantedLevel),
+                    ped.isPolice ? 'Polis memuruna çarpıldı' : 'Yayaya çarpıldı'
+                  );
+                }
+              }
+            }
+          }
+        } else {
+          // On-Foot Movement + Jump Gravity (Camera-Relative in 3D, Screen-Relative in 2D)
+          if (p.z > 0 || p.vz !== 0) {
+            p.vz -= 450 * dt;
+            p.z += p.vz * dt;
+            if (p.z <= 0) {
+              p.z = 0;
+              p.vz = 0;
+            }
+          }
+
+          const footSpeed =
+            165 *
+            roleDef.speedBonus *
+            (energyRef.current > 15 ? 1.0 : 0.78);
+
+          if (curRenderMode === '3d') {
+            if (inputMag > 0.08) {
+              const camFwdX = Math.cos(w.camera.yaw);
+              const camFwdY = Math.sin(w.camera.yaw);
+              const camRightX = -Math.sin(w.camera.yaw);
+              const camRightY = Math.cos(w.camera.yaw);
+
+              const fwdInput = -sy; // push UP (sy < 0) => forward
+              const rightInput = sx; // push RIGHT (sx > 0) => right
+              let moveX = camFwdX * fwdInput + camRightX * rightInput;
+              let moveY = camFwdY * fwdInput + camRightY * rightInput;
+              const moveLen = Math.hypot(moveX, moveY) || 1;
+              moveX /= moveLen;
+              moveY /= moveLen;
+
+              const targetAngle = Math.atan2(moveY, moveX);
+              let diff = targetAngle - p.angle;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              p.angle += diff * Math.min(1, dt * 14);
+
+              const speedScaled = footSpeed * Math.min(1, inputMag);
+              p.speed = speedScaled;
+              p.walkPhase += dt * 11;
+              const col = resolveBuildingCollisions(
+                p.x + moveX * speedScaled * dt,
+                p.y + moveY * speedScaled * dt,
+                13,
+                0
+              );
+              p.x = col.x;
+              p.y = col.y;
+              energyRef.current = Math.max(5, energyRef.current - dt * 0.25);
+            } else {
+              p.speed = 0;
+            }
+          } else {
+            const worldInput = isoVectorToWorld(sx, sy);
+            const mag = Math.hypot(worldInput.wx, worldInput.wy);
+            if (mag > 0.08) {
+              const nxDir = worldInput.wx / mag;
+              const nyDir = worldInput.wy / mag;
+              p.angle = Math.atan2(nyDir, nxDir);
+              p.speed = footSpeed * Math.min(1, inputMag);
+              p.walkPhase += dt * 11;
+              const col = resolveBuildingCollisions(
+                p.x + nxDir * p.speed * dt,
+                p.y + nyDir * p.speed * dt,
+                13,
+                0
+              );
+              p.x = col.x;
+              p.y = col.y;
+              energyRef.current = Math.max(5, energyRef.current - dt * 0.25);
+            } else {
+              p.speed = 0;
+            }
+          }
+
+          // Character-NPC collision separation on foot
+          for (const ped of w.pedestrians) {
+            const dx = p.x - ped.x;
+            const dy = p.y - ped.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 22 && dist > 0.01) {
+              const push = (22 - dist) * 0.5;
+              p.x += (dx / dist) * push;
+              p.y += (dy / dist) * push;
+            }
+          }
+          for (const wNpc of w.workplaceNpcs) {
+            const dx = p.x - wNpc.x;
+            const dy = p.y - wNpc.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 140 && dist > 0.01) {
+              wNpc.angle = Math.atan2(dy, dx);
+            }
+            if (dist < 20 && dist > 0.01) {
+              const push = (20 - dist) * 0.5;
+              p.x += (dx / dist) * push;
+              p.y += (dy / dist) * push;
+            }
+          }
+        }
+
+        // Farm Animals Gentle Grazing Loop
+        for (const animal of w.farmAnimals) {
+          animal.walkPhase += dt * (animal.species === 'chicken' ? 5.5 : 3.2);
+          const roamSpeed = animal.species === 'chicken' ? 18 : 11;
+          const distFromHome = Math.hypot(animal.x - animal.homeX, animal.y - animal.homeY);
+          if (distFromHome > 78) {
+            animal.angle = Math.atan2(animal.homeY - animal.y, animal.homeX - animal.x);
+          } else if (Math.random() < dt * 0.45) {
+            animal.angle += (Math.random() - 0.5) * 1.4;
+          }
+          animal.x += Math.cos(animal.angle) * roamSpeed * dt;
+          animal.y += Math.sin(animal.angle) * roamSpeed * dt;
+        }
+
+        // Dynamic Police Cruiser Spawning & Pursuit AI
+        const targetPoliceCount =
+          p.wantedLevel === 0 ? 0 : p.wantedLevel <= 2 ? 1 : p.wantedLevel <= 4 ? 2 : 3;
+        const activeDynPolice = w.vehicles.filter((v) => v.id.startsWith('dyn_police_'));
+        if (activeDynPolice.length < targetPoliceCount && !w.activeInteriorId) {
+          const spawnAng = Math.random() * Math.PI * 2;
+          const sxPos = Math.max(180, Math.min(WORLD_SIZE - 180, p.x + Math.cos(spawnAng) * 520));
+          const syPos = Math.max(180, Math.min(WORLD_SIZE - 180, p.y + Math.sin(spawnAng) * 520));
+          w.vehicles.push({
+            id: `dyn_police_${activeDynPolice.length + 1}`,
+            type: 'police',
+            isAircraft: false,
+            isPolice: true,
+            x: sxPos,
+            y: syPos,
+            z: 0,
+            pitch: 0,
+            roll: 0,
+            gearDown: true,
+            angle: Math.atan2(p.y - syPos, p.x - sxPos),
+            speed: 220,
+            health: 100,
+            doorOpenTimer: 0,
+            isTraffic: false,
+            color: '#0F172A',
+            occupiedByPlayer: false,
+          });
+        } else if (p.wantedLevel === 0 && activeDynPolice.length > 0) {
+          w.vehicles = w.vehicles.filter((v) => !v.id.startsWith('dyn_police_') || v.occupiedByPlayer);
+        }
+
+        let nearestPoliceDist = Infinity;
+        for (const tv of w.vehicles) {
+          if (tv.occupiedByPlayer) continue;
+          if (tv.id.startsWith('dyn_police_') && p.wantedLevel > 0) {
+            const dx = p.x - tv.x;
+            const dy = p.y - tv.y;
+            const dist = Math.hypot(dx, dy);
+            nearestPoliceDist = Math.min(nearestPoliceDist, dist);
+            const targetAng = Math.atan2(dy, dx);
+            let diff = targetAng - tv.angle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            tv.angle += diff * Math.min(1, dt * 3.8);
+            const chaseSpeed = dist > 55 ? Math.min(365, 225 + p.wantedLevel * 28) : 40;
+            tv.speed = chaseSpeed;
+            const col = resolveBuildingCollisions(
+              tv.x + Math.cos(tv.angle) * chaseSpeed * dt,
+              tv.y + Math.sin(tv.angle) * chaseSpeed * dt,
+              22,
+              0
+            );
+            tv.x = col.x;
+            tv.y = col.y;
+            if (dist < 46 && w.sirenCooldown <= 0) {
+              w.sirenCooldown = 2.6;
+              soundEngine.playSirenBlip();
+              if (!p.inVehicle) {
+                applyPlayerDamage(7, 'Polis ekipleri seni durdurmaya çalışıyor!');
+              }
+            }
+          } else if (tv.isTraffic) {
+            const dir = tv.laneDir ?? 1;
+            if (tv.roadAxis === 'x') {
+              tv.x += tv.speed * dir * dt;
+              if (tv.x > 2350) tv.x = 120;
+              if (tv.x < 120) tv.x = 2350;
+            } else {
+              tv.y += tv.speed * dir * dt;
+              if (tv.y > 2010) tv.y = 120;
+              if (tv.y < 120) tv.y = 2010;
+            }
+          }
+        }
+
+        // Update Pedestrians & Police Patrol Foot Pursuit
+        for (const ped of w.pedestrians) {
+          ped.hitTimer = Math.max(0, ped.hitTimer - dt);
+          if (Math.hypot(ped.knockVx, ped.knockVy) > 5) {
+            const colK = resolveBuildingCollisions(
+              ped.x + ped.knockVx * dt,
+              ped.y + ped.knockVy * dt,
+              10,
+              0
+            );
+            ped.x = colK.x;
+            ped.y = colK.y;
+            ped.knockVx *= Math.pow(0.03, dt);
+            ped.knockVy *= Math.pow(0.03, dt);
+            continue;
+          }
+
+          if (ped.isPolice && p.wantedLevel > 0 && !w.activeInteriorId) {
+            const dx = p.x - ped.x;
+            const dy = p.y - ped.y;
+            const dist = Math.hypot(dx, dy);
+            nearestPoliceDist = Math.min(nearestPoliceDist, dist);
+            if (dist < 420 && dist > 20) {
+              const chaseSpd = 105 + p.wantedLevel * 8;
+              const colP = resolveBuildingCollisions(
+                ped.x + (dx / dist) * chaseSpd * dt,
+                ped.y + (dy / dist) * chaseSpd * dt,
+                10,
+                0
+              );
+              ped.x = colP.x;
+              ped.y = colP.y;
+              ped.walkPhase += dt * 9;
+              if (dist < 26 && w.sirenCooldown <= 0 && !p.inVehicle) {
+                w.sirenCooldown = 1.8;
+                applyPlayerDamage(8, 'Polis müdahale etti!');
+              } else if (
+                p.wantedLevel >= 3 &&
+                dist < 250 &&
+                dist > 55 &&
+                w.policeShotCooldown <= 0 &&
+                !p.inVehicle
+              ) {
+                w.policeShotCooldown = 1.45;
+                soundEngine.playGunshot('pistol');
+                w.tracers.push({
+                  id: `ptr_${Math.random().toString(36).slice(2, 8)}`,
+                  x1: ped.x,
+                  y1: ped.y,
+                  z1: 18,
+                  x2: p.x + (Math.random() - 0.5) * 26,
+                  y2: p.y + (Math.random() - 0.5) * 26,
+                  z2: 16,
+                  life: 0.14,
+                  maxLife: 0.14,
+                  color: '#38BDF8',
+                });
+                if (Math.random() < 0.55) {
+                  applyPlayerDamage(5, 'Polis ekipleri ateş açtı!');
+                }
+              }
+              continue;
+            }
+          }
+
+          ped.turnTimer -= dt;
+          if (ped.turnTimer <= 0) {
+            ped.turnTimer = 4 + Math.random() * 4;
+            if (Math.random() < 0.5) {
+              ped.vx = -ped.vx;
+              ped.vy = -ped.vy;
+            }
+          }
+          const col = resolveBuildingCollisions(ped.x + ped.vx * dt, ped.y + ped.vy * dt, 10, 0);
+          if (col.hit) {
+            ped.vx = -ped.vx;
+            ped.vy = -ped.vy;
+          } else {
+            ped.x = col.x;
+            ped.y = col.y;
+          }
+          ped.walkPhase += dt * 6;
+        }
+
+        // Wanted Stars Decay when out of police range
+        if (p.wantedLevel > 0 && nearestPoliceDist > 420) {
+          p.wantedTimer -= dt;
+          if (p.wantedTimer <= 0) {
+            p.wantedLevel = Math.max(0, p.wantedLevel - 1);
+            p.wantedTimer = p.wantedLevel > 0 ? 12 : 0;
+            if (p.wantedLevel === 0) {
+              showToast('Polis takibinden kurtuldun!');
+            }
+          }
+        }
+
+        // Interpolate Remote Players
+        for (const member of w.remoteInterpolated.values()) {
+          member.renderX += (member.x - member.renderX) * Math.min(1, dt * 8);
+          member.renderY += (member.y - member.renderY) * Math.min(1, dt * 8);
+          member.renderZ += ((member.z ?? 0) - member.renderZ) * Math.min(1, dt * 8);
+        }
+
+        // 2D Camera Follow
+        const lookX = p.x + Math.cos(p.angle) * Math.min(85, Math.abs(p.speed) * 0.22);
+        const lookY = p.y + Math.sin(p.angle) * Math.min(85, Math.abs(p.speed) * 0.22);
+        w.camera.x += (lookX - w.camera.x) * Math.min(1, dt * 7);
+        w.camera.y += (lookY - w.camera.y) * Math.min(1, dt * 7);
+      }
+
+      // Proximity checks
+      let foundDoor: { interiorId: InteriorId; label: string } | null = null;
+      let foundLocation: InteractiveLocation | null = null;
+      let foundNpc: WorkplaceNpc | null = null;
+      let closestVeh: WorldVehicle | null = null;
+      let foundProp: InteriorProp | null = null;
+      let atExit = false;
+
+      if (w.activeInteriorId) {
+        const def = INTERIORS[w.activeInteriorId];
+        const ip = w.interiorPlayer;
+        if (Math.hypot(ip.x - def.exitDoorX, ip.y - def.exitDoorY) <= 58) {
+          atExit = true;
+        }
+        for (const prop of def.props) {
+          if (!prop.interactiveAction) continue;
+          const cx = Math.max(prop.x, Math.min(ip.x, prop.x + prop.w));
+          const cy = Math.max(prop.y, Math.min(ip.y, prop.y + prop.h));
+          if (Math.hypot(ip.x - cx, ip.y - cy) <= 46) {
+            foundProp = prop;
+            break;
+          }
+        }
+      } else {
+        let bestVehDist = 118;
+        for (const v of w.vehicles) {
+          if (v.id === p.vehicleId) continue;
+          const maxR = v.isAircraft ? 118 : 95;
+          const d = Math.hypot(v.x - p.x, v.y - p.y);
+          if (d < maxR && d < bestVehDist) {
+            bestVehDist = d;
+            closestVeh = v;
+          }
+        }
+
+        if (!p.inVehicle) {
+          for (const b of CITY_BUILDINGS) {
+            if (!b.enterableId || b.doorX === undefined || b.doorY === undefined) continue;
+            if (Math.hypot(p.x - b.doorX, p.y - b.doorY) <= 54) {
+              foundDoor = { interiorId: b.enterableId, label: b.label ?? b.enterableId };
+              break;
+            }
+          }
+
+          let bestNpcDist = 74;
+          for (const npc of w.workplaceNpcs) {
+            const d = Math.hypot(p.x - npc.x, p.y - npc.y);
+            if (d < bestNpcDist) {
+              bestNpcDist = d;
+              foundNpc = npc;
+            }
+          }
+        }
+
+        for (const loc of CITY_LOCATIONS) {
+          if (Math.hypot(loc.x - p.x, loc.y - p.y) <= loc.radius) {
+            foundLocation = loc;
+            break;
+          }
+        }
+      }
+
+      const activeStep = w.activeMission.steps[w.stepIndex] ?? null;
+      const isNearStep =
+        !w.activeInteriorId && activeStep
+          ? Math.hypot(p.x - activeStep.targetX, p.y - activeStep.targetY) <= 112
+          : false;
+
+      const resolvedWeather: Exclude<WeatherMode, 'auto'> =
+        curProfile.weatherMode && curProfile.weatherMode !== 'auto'
+          ? curProfile.weatherMode
+          : w.autoWeather;
+
+      // Render Active Engine (2D Canvas OR 3D Three.js)
+      if (curRenderMode === '2d') {
+        const canvas = canvas2dRef.current;
+        if (canvas) {
+          const dpr = Math.min(
+            window.devicePixelRatio || 1,
+            curProfile.graphicsQuality === 'yuksek' ? 2 : 1.25
+          );
+          const rect = canvas.getBoundingClientRect();
+          const targetW = Math.max(300, Math.floor(rect.width * dpr));
+          const targetH = Math.max(300, Math.floor(rect.height * dpr));
+          if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
+          }
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.save();
+            ctx.scale(dpr, dpr);
+            if (w.activeInteriorId) {
+              renderInterior2D(ctx, rect.width, rect.height, {
+                interior: INTERIORS[w.activeInteriorId],
+                player: {
+                  ...w.interiorPlayer,
+                  roleId: curProfile.selectedRole,
+                  name: curProfile.displayName,
+                },
+                npcs: w.interiorNpcs,
+                nearPropId: foundProp?.id ?? null,
+                nearExit: atExit,
+                isWorkingCashier: w.isWorkingCashier,
+                timeSec: now / 1000,
+              });
+            } else {
+              renderIsometricWorld(ctx, rect.width, rect.height, {
+                player: {
+                  x: p.x,
+                  y: p.y,
+                  z: p.z,
+                  angle: p.angle,
+                  inVehicle: p.inVehicle,
+                  roleId: curProfile.selectedRole,
+                  name: curProfile.displayName,
+                  walkPhase: p.walkPhase,
+                  attackTimer: p.attackTimer,
+                  hitTimer: p.hitTimer,
+                  speed: p.speed,
+                  selectedWeapon: curProfile.selectedWeapon ?? 'yumruk',
+                  muzzleFlashTimer: p.muzzleFlashTimer,
+                },
+                camera: w.camera,
+                vehicles: w.vehicles,
+                pedestrians: w.pedestrians,
+                workplaceNpcs: w.workplaceNpcs,
+                farmAnimals: w.farmAnimals,
+                tracers: w.tracers,
+                particles: w.particles,
+                remoteMembers: Array.from(w.remoteInterpolated.values()),
+                activeMissionStep: activeStep,
+                nearLocationId: foundLocation?.id ?? null,
+                nearDoorId: foundDoor?.interiorId ?? null,
+                quality: curProfile.graphicsQuality,
+                timeSec: now / 1000,
+              });
+            }
+            ctx.restore();
+          }
+        }
+      } else if (threeControllerRef.current) {
+        threeControllerRef.current.updateState({
+          player: {
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            angle: p.angle,
+            inVehicle: p.inVehicle,
+            roleId: curProfile.selectedRole,
+            name: curProfile.displayName,
+            walkPhase: p.walkPhase,
+            attackTimer: p.attackTimer,
+            hitTimer: p.hitTimer,
+            speed: p.speed,
+            isBraking: w.brakePressed || w.driftPressed || w.keys.has('s') || w.keys.has(' '),
+            isJumping: !p.inVehicle && p.z > 1,
+            selectedWeapon: curProfile.selectedWeapon ?? 'yumruk',
+            muzzleFlashTimer: p.muzzleFlashTimer,
+          },
+          cameraYaw: w.camera.yaw,
+          cameraPitch: w.camera.pitch,
+          cameraShake: w.camera.shake,
+          timeOfDay: w.timeOfDay,
+          weather: resolvedWeather,
+          vehicles: w.vehicles,
+          pedestrians: w.pedestrians,
+          workplaceNpcs: w.workplaceNpcs,
+          farmAnimals: w.farmAnimals,
+          tracers: w.tracers,
+          particles: w.particles,
+          remoteMembers: Array.from(w.remoteInterpolated.values()),
+          activeMissionStep: activeStep,
+          nearDoorId: foundDoor?.interiorId ?? null,
+          activeInterior: w.activeInteriorId ? INTERIORS[w.activeInteriorId] : null,
+          interiorPlayer: w.interiorPlayer,
+          interiorNpcs: w.interiorNpcs,
+          quality: curProfile.graphicsQuality,
+          timeSec: now / 1000,
+        });
+      }
+
+      // Render Mini-Map
+      renderMinimap(
+        minimapRef.current,
+        p.x,
+        p.y,
+        p.angle,
+        w.vehicles,
+        Array.from(w.remoteInterpolated.values()),
+        activeStep?.targetX ?? null,
+        activeStep?.targetY ?? null,
+        p.wantedLevel,
+        now / 1000
+      );
+
+      // Update React HUD every ~160ms
+      hudTick += dt;
+      if (hudTick >= 0.16) {
+        hudTick = 0;
+        setNearVehicle(!p.inVehicle && !w.activeInteriorId ? closestVeh : null);
+        setNearMissionStep(isNearStep);
+        setNearLocation(foundLocation);
+        setNearWorkplaceNpc(foundNpc);
+        setNearDoorBuilding(foundDoor);
+        setNearInteriorProp(foundProp);
+        setNearInteriorExit(atExit);
+
+        const activeVeh = p.vehicleId
+          ? w.vehicles.find((v) => v.id === p.vehicleId)
+          : null;
+        const vehName = activeVeh
+          ? activeVeh.isAircraft
+            ? getAircraftById(activeVeh.type).name
+            : getVehicleById(activeVeh.type).name
+          : 'Yaya';
+
+        const distInfo = w.activeInteriorId
+          ? INTERIORS[w.activeInteriorId].name
+          : p.y > 2600
+            ? p.x > 2900
+              ? 'Mermer & Dağ Yolu'
+              : p.x > 2100
+                ? 'Hayvan Çiftliği'
+                : 'Kır Tarlası & Çiftlik'
+            : p.x >= AIRPORT_BOUNDS.xMin && p.y <= AIRPORT_BOUNDS.yMax
+              ? 'Tez Uluslararası Havalimanı'
+              : p.x < 950 && p.y > 1400
+                ? 'Pazar & Sağlık Ocağı'
+                : p.x > 1400 && p.y < 950
+                  ? 'Oto Galeri & Akaryakıt'
+                  : p.x > 1250 && p.y > 1550
+                    ? 'Erdem Oto Servis & Bayi'
+                    : 'Belediye & Merkez Çarşı';
+
+        const bCount = Object.values(basketRef.current).reduce((s, q) => s + (q || 0), 0);
+        const curWeapon = curProfile.selectedWeapon ?? 'yumruk';
+
+        rt.onHudUpdate({
+          speedKmh: Math.round(Math.abs(p.speed) * (activeVeh?.isAircraft ? 0.85 : 0.42)),
+          altitudeM: Math.round((activeVeh?.z || 0) * 1.8),
+          gearDown: activeVeh?.gearDown ?? true,
+          isAircraft: Boolean(activeVeh?.isAircraft),
+          inVehicle: p.inVehicle,
+          vehicleName: vehName,
+          vehicleHealth: activeVeh ? activeVeh.health : 100,
+          activeMission: w.activeMission,
+          stepIndex: w.stepIndex,
+          missionTimeLeft: w.missionTimeLeft,
+          nearLocation: foundLocation,
+          activeInteriorName: w.activeInteriorId ? INTERIORS[w.activeInteriorId].name : null,
+          basketCount: bCount,
+          health: healthRef.current,
+          stamina: p.stamina,
+          energy: energyRef.current,
+          wantedLevel: p.wantedLevel,
+          districtName: distInfo,
+          timeOfDay: w.timeOfDay,
+          weather: resolvedWeather,
+          selectedWeapon: curWeapon,
+          weaponAmmo: ammoCacheRef.current[curWeapon] ?? 0,
+        });
+
+        if (rt.roomId && now - w.lastSyncTime >= 250) {
+          const moved = Math.hypot(p.x - w.lastSyncX, p.y - w.lastSyncY);
+          const zChanged = Math.abs(p.z - w.lastSyncZ) >= 4;
+          if (moved >= 10 || zChanged || p.inVehicle !== w.lastSyncVehicle) {
+            w.lastSyncTime = now;
+            w.lastSyncX = p.x;
+            w.lastSyncY = p.y;
+            w.lastSyncZ = p.z;
+            w.lastSyncVehicle = p.inVehicle;
+            const animState: AnimState = p.inVehicle
+              ? 'drive'
+              : p.z > 2
+                ? 'jump'
+                : p.attackTimer > 0
+                  ? 'attack'
+                  : p.speed > 120
+                    ? 'run'
+                    : p.speed > 5
+                      ? 'walk'
+                      : 'idle';
+
+            rt.onSyncLivePosition({
+              x: p.x,
+              y: p.y,
+              z: p.z,
+              angle: p.angle,
+              inVehicle: p.inVehicle,
+              vehicleType: activeVeh ? activeVeh.type : 'none',
+              animState,
+              activeTaskTitle: w.activeInteriorId
+                ? INTERIORS[w.activeInteriorId].name
+                : w.activeMission.title,
+            });
+          }
+        }
+      }
+    };
+
+    rafId = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  // Left Virtual Joystick Pointer Handlers
+  const updateJoystickFromEvent = (clientX: number, clientY: number) => {
+    const base = joyBaseRef.current;
+    if (!base) return;
+    const rect = base.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const maxRadius = rect.width * 0.42;
+
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxRadius) {
+      dx = (dx / dist) * maxRadius;
+      dy = (dy / dist) * maxRadius;
+    }
+
+    const sens = profile.touchSensitivity || 1.0;
+    const normX = Math.max(-1, Math.min(1, (dx / maxRadius) * sens));
+    const normY = Math.max(-1, Math.min(1, (dy / maxRadius) * sens));
+
+    worldRef.current.joyVector = { x: normX, y: normY };
+    setJoyKnob({ x: dx, y: dy, active: true });
+  };
+
+  const resetJoystick = () => {
+    joyPointerId.current = null;
+    worldRef.current.joyVector = { x: 0, y: 0 };
+    setJoyKnob({ x: 0, y: 0, active: false });
+  };
+
+  // Dedicated Right-Side Touch Camera Drag Handlers (never affects joystick or buttons)
+  const handleCameraPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (renderMode !== '3d' || activeInteriorIdUI) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    camPointerId.current = e.pointerId;
+    camPrevPos.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleCameraPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (camPointerId.current !== e.pointerId) return;
+    const dx = e.clientX - camPrevPos.current.x;
+    const dy = e.clientY - camPrevPos.current.y;
+    camPrevPos.current = { x: e.clientX, y: e.clientY };
+
+    const camSens = profile.cameraSensitivity ?? 1.0;
+    worldRef.current.camera.yaw += dx * 0.0055 * camSens;
+    worldRef.current.camera.pitch = Math.max(
+      0.16,
+      Math.min(1.05, worldRef.current.camera.pitch + dy * 0.004 * camSens)
+    );
+  };
+
+  const handleCameraPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (camPointerId.current === e.pointerId) {
+      camPointerId.current = null;
+    }
+  };
+
+  const activeMission = worldRef.current.activeMission;
+  const currentStep = activeMission.steps[worldRef.current.stepIndex];
+
+  const contextLabel = activeInteriorIdUI
+    ? nearInteriorExit
+      ? 'Dışarı Çık'
+      : nearInteriorProp?.interactiveAction === 'shelf'
+        ? 'Reyona Bak & Sepete Ekle'
+        : nearInteriorProp?.interactiveAction === 'checkout'
+          ? 'Kasada Ödeme Yap'
+          : nearInteriorProp?.interactiveAction === 'cashier_job'
+            ? 'Kasiyer Olarak Çalış'
+            : nearInteriorProp?.label ?? null
+    : nearDoorBuilding
+      ? `İçeri Gir (${nearDoorBuilding.label})`
+      : nearMissionStep
+        ? currentStep?.actionLabel
+        : nearWorkplaceNpc
+          ? `Konuş: ${nearWorkplaceNpc.name}`
+          : nearLocation?.actionText ?? null;
+
+  const activeVehicleHealth =
+    worldRef.current.vehicles.find((v) => v.id === worldRef.current.player.vehicleId)?.health ??
+    worldRef.current.vehicles.find((v) => v.id === 'veh_player_main')?.health ??
+    100;
+
+  return (
+    <div className="relative w-full h-full select-none touch-none overflow-hidden bg-[#0E1116]">
+      {/* Active Viewport: 2D Canvas OR 3D Three.js Container */}
+      {renderMode === '2d' ? (
+        <canvas ref={canvas2dRef} className="block w-full h-full" />
+      ) : (
+        <div ref={threeContainerRef} className="block w-full h-full" />
+      )}
+
+      {/* Damage Screen Edge Vignette Flash */}
+      {damageFlash && (
+        <div className="pointer-events-none absolute inset-0 z-20 border-4 border-red-500/80 bg-red-600/15" />
+      )}
+
+      {/* Dedicated Right-Side Touch Camera Drag Area (z-10 sits behind z-20 buttons) */}
+      {renderMode === '3d' && !activeInteriorIdUI && (
+        <div
+          onPointerDown={handleCameraPointerDown}
+          onPointerMove={handleCameraPointerMove}
+          onPointerUp={handleCameraPointerUp}
+          onPointerCancel={handleCameraPointerUp}
+          onLostPointerCapture={handleCameraPointerUp}
+          aria-label="Kamera Döndürme Alanı"
+          className="absolute top-14 bottom-0 left-[42%] right-0 z-10 touch-none"
+        />
+      )}
+
+      {/* Top-Left Minimap Radar */}
+      {!activeInteriorIdUI && (
+        <div className="absolute top-14 left-3 sm:left-4 z-20 pointer-events-none">
+          <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border-2 border-[#E5A93C]/50 bg-[#0E1116]/95 shadow-xl">
+            <canvas ref={minimapRef} width={120} height={120} className="w-full h-full" />
+          </div>
+          <div className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-slate-200 bg-[#0E1116]/85 px-2 py-0.5 rounded-md border border-white/10">
+            <Compass className="w-3 h-3 text-[#E5A93C]" />
+            <span className="truncate max-w-[110px]">
+              {currentStep?.locationName ?? 'Serbest'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Inside Building Quick Banner */}
+      {activeInteriorIdUI && (
+        <div className="absolute top-16 left-3 sm:left-4 z-20 flex items-center gap-2">
+          <div className="rounded-xl border border-amber-500/40 bg-[#0E1116]/95 px-3 py-2 text-xs text-slate-100 shadow-lg flex items-center gap-2">
+            <Store className="w-4 h-4 text-[#E5A93C]" />
+            <span className="font-bold">{INTERIORS[activeInteriorIdUI].name}</span>
+          </div>
+          {(activeInteriorIdUI === 'a101' || activeInteriorIdUI === 'bim') && (
+            <button
+              type="button"
+              onClick={() => setCheckoutStoreId(activeInteriorIdUI)}
+              className="rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950 shadow-lg flex items-center gap-1.5"
+            >
+              <ShoppingBasket className="w-4 h-4" />
+              <span>
+                Sepet ({Object.values(basket).reduce((s, q) => s + (q || 0), 0)})
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Action Toast */}
+      {toastMsg && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-xl bg-[#171C26]/95 border border-[#E5A93C]/60 text-xs sm:text-sm font-semibold text-amber-200 shadow-xl whitespace-nowrap">
+          {toastMsg}
+        </div>
+      )}
+
+      {/* Left Thumb: Fixed Virtual Analog Joystick (movement ONLY, never rotates camera) */}
+      <div className="absolute bottom-4 left-4 sm:bottom-6 sm:left-7 z-20 pb-safe">
+        <div
+          ref={joyBaseRef}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            joyPointerId.current = e.pointerId;
+            updateJoystickFromEvent(e.clientX, e.clientY);
+          }}
+          onPointerMove={(e) => {
+            if (joyPointerId.current === e.pointerId) {
+              updateJoystickFromEvent(e.clientX, e.clientY);
+            }
+          }}
+          onPointerUp={(e) => {
+            if (joyPointerId.current === e.pointerId) {
+              resetJoystick();
+            }
+          }}
+          onPointerCancel={resetJoystick}
+          className="relative w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-slate-900/75 border border-white/25 flex items-center justify-center touch-none"
+        >
+          <div className="w-12 h-12 rounded-full border border-white/15" />
+          <div
+            style={{
+              transform: `translate3d(${joyKnob.x}px, ${joyKnob.y}px, 0)`,
+            }}
+            className={`absolute w-12 h-12 rounded-full transition-colors ${
+              joyKnob.active
+                ? 'bg-[#E5A93C] shadow-lg shadow-[#E5A93C]/30'
+                : 'bg-slate-200/85'
+            }`}
+          />
+        </div>
+      </div>
+
+      {/* Right Thumb: Clean Landscape Controls (stopPropagation keeps camera steady) */}
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        className="absolute bottom-4 right-4 sm:bottom-6 sm:right-7 z-20 pb-safe flex flex-col items-end gap-2.5"
+      >
+        {contextLabel && (
+          <button
+            type="button"
+            onClick={handleInteract}
+            className="min-h-[46px] px-4 py-2 rounded-2xl bg-[#E5A93C] text-[#0E1116] font-bold text-xs sm:text-sm shadow-lg active:scale-95 transition-transform flex items-center gap-2 whitespace-nowrap"
+          >
+            {nearDoorBuilding ? (
+              <DoorOpen className="w-4 h-4 shrink-0" />
+            ) : nearWorkplaceNpc && !nearMissionStep ? (
+              <MessageCircle className="w-4 h-4 shrink-0" />
+            ) : nearLocation?.kind === 'garage' && !nearMissionStep ? (
+              <Wrench className="w-4 h-4 shrink-0" />
+            ) : (
+              <Briefcase className="w-4 h-4 shrink-0" />
+            )}
+            <span className="rounded bg-[#0E1116]/20 px-1.5 py-0.5 text-[10px] font-black">
+              E
+            </span>
+            <span>{contextLabel}</span>
+          </button>
+        )}
+
+        {/* Quick Exit Interior Button when inside a building */}
+        {activeInteriorIdUI && !nearInteriorExit && (
+          <button
+            type="button"
+            onClick={exitInterior}
+            className="px-3.5 py-2 rounded-xl bg-slate-800/90 border border-white/15 text-xs font-semibold text-slate-200 flex items-center gap-1.5"
+          >
+            <LogOut className="w-4 h-4 text-[#E5A93C]" />
+            <span>Sokağa Çık</span>
+          </button>
+        )}
+
+        {/* Aircraft Altitude / Gear Controls */}
+        {isInVehicleUI && isInAircraftUI && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleGear}
+              className="px-3 py-2 rounded-xl bg-slate-800/90 border border-white/15 text-[11px] font-bold text-amber-300"
+            >
+              Takım
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => {
+                worldRef.current.descendPressed = true;
+              }}
+              onPointerUp={() => {
+                worldRef.current.descendPressed = false;
+              }}
+              onPointerLeave={() => {
+                worldRef.current.descendPressed = false;
+              }}
+              onPointerCancel={() => {
+                worldRef.current.descendPressed = false;
+              }}
+              className="px-3.5 py-2 rounded-xl bg-sky-700/90 border border-sky-400/40 text-xs font-bold text-white flex items-center gap-1 active:scale-95"
+            >
+              <ArrowDown className="w-4 h-4" />
+              <span>ALÇAL</span>
+            </button>
+            <button
+              type="button"
+              onPointerDown={() => {
+                worldRef.current.climbPressed = true;
+              }}
+              onPointerUp={() => {
+                worldRef.current.climbPressed = false;
+              }}
+              onPointerLeave={() => {
+                worldRef.current.climbPressed = false;
+              }}
+              onPointerCancel={() => {
+                worldRef.current.climbPressed = false;
+              }}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600/90 border border-emerald-400/40 text-xs font-bold text-white flex items-center gap-1 active:scale-95"
+            >
+              <ArrowUp className="w-4 h-4" />
+              <span>YÜKSEL</span>
+            </button>
+          </div>
+        )}
+
+        <div className="flex items-center gap-2">
+          {/* On-Foot Jump, Weapon Switch & Fire/Melee Combat Buttons */}
+          {!isInVehicleUI && !activeInteriorIdUI && (
+            <>
+              {(profile.unlockedWeapons?.length ?? 1) > 1 && (
+                <button
+                  type="button"
+                  onClick={handleCycleWeapon}
+                  aria-label="Silah Değiştir"
+                  className="h-12 sm:h-14 px-2.5 rounded-2xl bg-slate-800/90 border border-amber-400/45 text-amber-200 font-bold text-[10px] flex flex-col items-center justify-center active:scale-95 transition-transform shadow-lg"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span className="mt-0.5 max-w-[54px] truncate">
+                    {getWeaponById(profile.selectedWeapon).name.split(' ')[0]}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleJump}
+                aria-label="Zıpla"
+                className="w-13 h-13 sm:w-16 sm:h-16 rounded-2xl bg-sky-700/90 border border-sky-400/50 text-white font-bold text-xs flex flex-col items-center justify-center active:scale-95 transition-transform shadow-lg"
+              >
+                <ArrowUp className="w-5 h-5" />
+                <span className="text-[10px] mt-0.5">Zıpla</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleAttackOrShoot}
+                aria-label={getWeaponById(profile.selectedWeapon).isMelee ? 'Saldır' : 'Ateş Et'}
+                className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-rose-700/95 border border-rose-400/60 text-white font-bold text-xs flex flex-col items-center justify-center active:scale-95 transition-transform shadow-lg"
+              >
+                {getWeaponById(profile.selectedWeapon).isMelee ? (
+                  <>
+                    <Hand className="w-5 h-5" />
+                    <span className="text-[10px] mt-0.5">Vur</span>
+                  </>
+                ) : (
+                  <>
+                    <Crosshair className="w-5 h-5" />
+                    <span className="text-[10px] mt-0.5">
+                      Ateş ({ammoCacheRef.current[profile.selectedWeapon ?? 'tabanca'] ?? 0})
+                    </span>
+                  </>
+                )}
+              </button>
+            </>
+          )}
+
+          {/* Driving / Flying Primary Controls: DRIFT + FREN + GAZ */}
+          {isInVehicleUI && (
+            <>
+              {!isInAircraftUI && (
+                <button
+                  type="button"
+                  onPointerDown={() => {
+                    worldRef.current.driftPressed = true;
+                  }}
+                  onPointerUp={() => {
+                    worldRef.current.driftPressed = false;
+                  }}
+                  onPointerLeave={() => {
+                    worldRef.current.driftPressed = false;
+                  }}
+                  onPointerCancel={() => {
+                    worldRef.current.driftPressed = false;
+                  }}
+                  aria-label="El Freni Drift"
+                  className="w-13 h-13 sm:w-15 sm:h-15 rounded-2xl bg-amber-600/90 border border-amber-300/50 text-slate-950 font-black text-[10px] flex flex-col items-center justify-center active:scale-95 transition-transform shadow-lg"
+                >
+                  <Flame className="w-4 h-4" />
+                  <span className="mt-0.5">DRİFT</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onPointerDown={() => {
+                  worldRef.current.brakePressed = true;
+                }}
+                onPointerUp={() => {
+                  worldRef.current.brakePressed = false;
+                }}
+                onPointerLeave={() => {
+                  worldRef.current.brakePressed = false;
+                }}
+                onPointerCancel={() => {
+                  worldRef.current.brakePressed = false;
+                }}
+                aria-label="Fren"
+                className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-red-600/90 border border-red-400/50 text-white font-bold text-xs flex flex-col items-center justify-center active:scale-95 transition-transform shadow-lg"
+              >
+                <Octagon className="w-5 h-5" />
+                <span className="text-[10px] mt-1">FREN</span>
+              </button>
+              <button
+                type="button"
+                onPointerDown={() => {
+                  worldRef.current.gasPressed = true;
+                }}
+                onPointerUp={() => {
+                  worldRef.current.gasPressed = false;
+                }}
+                onPointerLeave={() => {
+                  worldRef.current.gasPressed = false;
+                }}
+                onPointerCancel={() => {
+                  worldRef.current.gasPressed = false;
+                }}
+                aria-label="Gaz"
+                className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-emerald-600/90 border border-emerald-400/50 text-white font-bold text-xs flex flex-col items-center justify-center active:scale-95 transition-transform shadow-lg"
+              >
+                <ArrowUp className="w-5 h-5" />
+                <span className="text-[10px] mt-1">GAZ</span>
+              </button>
+            </>
+          )}
+
+          {/* Enter / Exit Vehicle or Aircraft Button */}
+          {(nearVehicle || isInVehicleUI) && !activeInteriorIdUI && (
+            <button
+              type="button"
+              onClick={handleToggleVehicle}
+              className="w-14 h-14 sm:h-16 rounded-2xl bg-[#1E2533]/95 border border-[#E5A93C]/60 text-amber-200 font-semibold text-xs flex flex-col items-center justify-center active:scale-95 transition-transform shadow-lg"
+            >
+              {isInVehicleUI ? (
+                <>
+                  <LogOut className="w-5 h-5" />
+                  <span className="text-[10px] mt-1">İn</span>
+                </>
+              ) : nearVehicle?.isAircraft ? (
+                <>
+                  <Plane className="w-5 h-5" />
+                  <span className="text-[10px] mt-1">Uçak</span>
+                </>
+              ) : (
+                <>
+                  <CarFront className="w-5 h-5" />
+                  <span className="text-[10px] mt-1">Bin</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Workplace NPC Dialogue Modal */}
+      {npcDialogue && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#11161F] p-5 text-slate-100 shadow-2xl relative space-y-4">
+            <button
+              onClick={() => setNpcDialogue(null)}
+              className="absolute right-4 top-4 rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <div className="flex items-start gap-3">
+              <div className="h-11 w-11 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center shrink-0">
+                <MessageCircle className="h-6 w-6 text-amber-400" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">{npcDialogue.name}</h3>
+                <p className="text-xs font-semibold text-amber-400">{npcDialogue.title}</p>
+              </div>
+            </div>
+            <p className="rounded-xl border border-slate-700 bg-[#171E2B] p-3.5 text-sm leading-relaxed text-slate-200">
+              “{npcDialogue.dialogue}”
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2">
+              {npcDialogue.roleId && onSelectRoleFromNpc && npcDialogue.roleId !== profile.selectedRole && (
+                <button
+                  onClick={() => {
+                    const targetRole = npcDialogue.roleId!;
+                    onSelectRoleFromNpc(targetRole);
+                    setNpcDialogue(null);
+                    showToast(`${npcDialogue.name} rolüne geçildi ve görevi başlatıldı!`);
+                  }}
+                  className="flex-1 rounded-xl bg-amber-500 py-2.5 px-3 text-xs font-bold text-slate-950 hover:bg-amber-400"
+                >
+                  Bu Mesleğin Görevine Geç
+                </button>
+              )}
+              {npcDialogue.interiorId && (
+                <button
+                  onClick={() => {
+                    const targetId = npcDialogue.interiorId!;
+                    setNpcDialogue(null);
+                    enterInterior(targetId);
+                  }}
+                  className="flex-1 rounded-xl bg-emerald-600 py-2.5 px-3 text-xs font-bold text-white hover:bg-emerald-500"
+                >
+                  İşletmeye Gir
+                </button>
+              )}
+              <button
+                onClick={() => setNpcDialogue(null)}
+                className="rounded-xl border border-slate-600 bg-slate-800 py-2.5 px-4 text-xs font-bold text-slate-200 hover:bg-slate-700"
+              >
+                Kapat
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Profession Interactive Work Mini-Task Modal */}
+      {activeWorkStep && (
+        <MissionWorkModal
+          workType={activeWorkStep.workType ?? 'none'}
+          workTitle={activeWorkStep.workTitle ?? activeWorkStep.actionLabel}
+          onComplete={() => {
+            setActiveWorkStep(null);
+            advanceMissionStep();
+          }}
+          onClose={() => setActiveWorkStep(null)}
+        />
+      )}
+
+      {/* Supermarket Shelf / Shopping Basket Modal */}
+      {shelfModal && (
+        <SupermarketShelfModal
+          storeId={shelfModal.storeId}
+          initialCategory={shelfModal.category}
+          basket={basket}
+          playerCash={profile.cash}
+          onUpdateBasket={handleUpdateBasket}
+          onClose={() => setShelfModal(null)}
+        />
+      )}
+
+      {/* Supermarket Checkout Payment Modal */}
+      {checkoutStoreId && (
+        <SupermarketCheckoutModal
+          storeId={checkoutStoreId}
+          basket={basket}
+          playerCash={profile.cash}
+          onConfirmPurchase={handleConfirmPurchase}
+          onClearBasket={() => setBasket({})}
+          onClose={() => setCheckoutStoreId(null)}
+        />
+      )}
+
+      {/* Playable Cashier Shift Modal */}
+      {cashierStoreId && (
+        <CashierJobModal
+          storeId={cashierStoreId}
+          onEarnSalary={(salary, customerName) => {
+            const storeName = cashierStoreId === 'a101' ? 'A101' : 'BİM';
+            onCashierSalary(salary, customerName, storeName);
+          }}
+          onClose={() => {
+            worldRef.current.isWorkingCashier = false;
+            setCashierStoreId(null);
+          }}
+        />
+      )}
+
+      {/* House, Barber, Restaurant, Boutique, Garage, Tavukçu, Oto Galeri, Silahçı, Cami, Sağlık Ocağı Modal */}
+      {buildingModalId && (
+        <BuildingActivityModal
+          interiorId={buildingModalId}
+          playerCash={profile.cash}
+          unlockedVehicles={profile.unlockedVehicles}
+          selectedVehicle={profile.selectedVehicle}
+          unlockedWeapons={profile.unlockedWeapons ?? ['yumruk']}
+          selectedWeapon={profile.selectedWeapon ?? 'yumruk'}
+          weaponAmmo={profile.weaponAmmo ?? {}}
+          vehicleCustomizations={profile.vehicleCustomizations}
+          activeVehicleHealth={activeVehicleHealth}
+          isMechanic={profile.selectedRole === 'erdem'}
+          onRestAtHome={() => {
+            energyRef.current = 100;
+            healthRef.current = 100;
+            showToast('Dinlendin! Can ve enerjin %100 yenilendi.');
+          }}
+          onBarberService={(cost, respectGain) => {
+            energyRef.current = Math.min(100, energyRef.current + 30);
+            onBarberService(cost, respectGain);
+            showToast(`İşlem tamamlandı! +${respectGain} İtibar kazandın.`);
+          }}
+          onBuyDirectProduct={(pid, cost, respectGain) => {
+            onBuyDirectProduct(pid, cost, respectGain);
+            showToast(`${getProductById(pid).name} çantana eklendi!`);
+          }}
+          onSpawnGarageVehicle={handleSpawnGarageVehicle}
+          onPurchaseVehicle={onPurchaseVehicle}
+          onCustomizeVehicle={onCustomizeVehicle}
+          onRepairVehicle={handleRepairActiveVehicle}
+          onSelectWeapon={onSelectWeapon}
+          onPurchaseWeapon={(wid, price) => {
+            onPurchaseWeapon?.(wid, price);
+            showToast(`${getWeaponById(wid).name} satın alındı ve kuşanıldı!`);
+          }}
+          onBuyAmmo={(wid, cost, amount) => {
+            onBuyAmmo?.(wid, cost, amount);
+            showToast(`${getWeaponById(wid).name} için +${amount} mermi alındı!`);
+          }}
+          onClose={() => setBuildingModalId(null)}
+        />
+      )}
+    </div>
+  );
+};
+
+function renderMinimap(
+  canvas: HTMLCanvasElement | null,
+  px: number,
+  py: number,
+  pAngle: number,
+  vehicles: WorldVehicle[],
+  remoteMembers: RoomMember[],
+  targetX: number | null,
+  targetY: number | null,
+  wantedLevel: number,
+  timeSec: number
+) {
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const w = canvas.width;
+  const h = canvas.height;
+  const scale = w / WORLD_SIZE;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#0B121C';
+  ctx.fillRect(0, 0, w, h);
+
+  // Highlands & Rural Farm Fields
+  ctx.fillStyle = '#182C1E';
+  ctx.fillRect(0, BAY_BOUNDS.yMax * scale, w, h - BAY_BOUNDS.yMax * scale);
+  ctx.fillRect(2920 * scale, 0, w - 2920 * scale, h);
+
+  // Bay water & Bridge
+  ctx.fillStyle = '#0D436B';
+  ctx.fillRect(
+    BAY_BOUNDS.xMin * scale,
+    BAY_BOUNDS.yMin * scale,
+    (BAY_BOUNDS.xMax - BAY_BOUNDS.xMin) * scale,
+    (BAY_BOUNDS.yMax - BAY_BOUNDS.yMin) * scale
+  );
+  ctx.fillStyle = '#64748B';
+  ctx.fillRect(
+    (BAY_BOUNDS.bridgeX - BAY_BOUNDS.bridgeHalfW) * scale,
+    BAY_BOUNDS.yMin * scale,
+    BAY_BOUNDS.bridgeHalfW * 2 * scale,
+    (BAY_BOUNDS.yMax - BAY_BOUNDS.yMin) * scale
+  );
+
+  // Urban Roads
+  ctx.fillStyle = '#2B3548';
+  for (const r of ROAD_LINES_X) {
+    ctx.fillRect(r * scale - 1.8, 0, 3.6, 2060 * scale);
+  }
+  for (const r of ROAD_LINES_Y) {
+    ctx.fillRect(0, r * scale - 1.8, 2440 * scale, 3.6);
+  }
+
+  // Mountain & Countryside Dirt Trail
+  ctx.strokeStyle = '#8B6947';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  DIRT_ROAD_POINTS.forEach(([dx, dy], i) => {
+    if (i === 0) ctx.moveTo(dx * scale, dy * scale);
+    else ctx.lineTo(dx * scale, dy * scale);
+  });
+  ctx.stroke();
+
+  // Airport Complex: Apron, Dual Runways 18/36 & 09/27, East Apron
+  ctx.fillStyle = '#1E293B';
+  ctx.fillRect(
+    AIRPORT_BOUNDS.xMin * scale,
+    AIRPORT_BOUNDS.yMin * scale,
+    (AIRPORT_BOUNDS.xMax - AIRPORT_BOUNDS.xMin) * scale,
+    (AIRPORT_BOUNDS.yMax - AIRPORT_BOUNDS.yMin) * scale
+  );
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(
+    AIRPORT_APRON.x * scale,
+    AIRPORT_APRON.y * scale,
+    AIRPORT_APRON.w * scale,
+    AIRPORT_APRON.h * scale
+  );
+  ctx.fillRect(3360 * scale, 860 * scale, 500 * scale, 660 * scale);
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(
+    (AIRPORT_RUNWAY.x - AIRPORT_RUNWAY.w * 0.5) * scale,
+    AIRPORT_RUNWAY.y * scale,
+    Math.max(4, AIRPORT_RUNWAY.w * scale),
+    AIRPORT_RUNWAY.h * scale
+  );
+  ctx.fillRect(
+    AIRPORT_RUNWAY_CROSS.x * scale,
+    AIRPORT_RUNWAY_CROSS.y * scale,
+    AIRPORT_RUNWAY_CROSS.w * scale,
+    Math.max(4, AIRPORT_RUNWAY_CROSS.h * scale)
+  );
+
+  // Buildings
+  ctx.fillStyle = '#334155';
+  for (const b of CITY_BUILDINGS) {
+    ctx.fillRect(b.x * scale, b.y * scale, Math.max(2, b.w * scale), Math.max(2, b.h * scale));
+  }
+
+  // Key Town Markers (Mosque, A101, BİM, Erdem Oto Servis, Muammer Tavukçu, Health, Silahçı, Farms)
+  const markers: Array<[number, number, string]> = [
+    [915, 920, '#10B981'], // Merkez Camii
+    [1322, 520, '#0EA5E9'], // A101
+    [1322, 920, '#E11D48'], // BİM
+    [1320, 1690, '#F59E0B'], // Erdem Oto Servis
+    [520, 1340, '#FBBF24'], // Muammer Tavukçu
+    [915, 1525, '#EF4444'], // Sağlık Ocağı
+    [2118, 1730, '#F43F5E'], // Tez Av & Silah Bayii
+    [1640, 2900, '#84CC16'], // Çiftlik
+    [2560, 2900, '#D97706'], // Hayvan Çiftliği
+    [2920, 2280, '#FB923C'], // Beton Santrali
+    [3420, 3020, '#E2E8F0'], // Mermer Atölyesi
+  ];
+  for (const [mx, my, col] of markers) {
+    ctx.fillStyle = col;
+    ctx.fillRect(mx * scale - 1.5, my * scale - 1.5, 3, 3);
+  }
+
+  // Aircraft Dots on Airport
+  ctx.fillStyle = '#FACC15';
+  for (const v of vehicles) {
+    if (!v.isAircraft) continue;
+    ctx.fillRect(v.x * scale - 1.2, v.y * scale - 1.2, 2.4, 2.4);
+  }
+
+  // Police Cruisers
+  const flashBlue = Math.floor(timeSec * 6) % 2 === 0;
+  for (const v of vehicles) {
+    if (!v.isPolice) continue;
+    ctx.fillStyle = wantedLevel > 0 ? (flashBlue ? '#38BDF8' : '#EF4444') : '#60A5FA';
+    ctx.beginPath();
+    ctx.arc(v.x * scale, v.y * scale, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Remote Players
+  ctx.fillStyle = '#38BDF8';
+  for (const m of remoteMembers) {
+    ctx.beginPath();
+    ctx.arc(m.x * scale, m.y * scale, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Target Mission Beacon
+  if (targetX !== null && targetY !== null) {
+    ctx.fillStyle = '#E5A93C';
+    ctx.beginPath();
+    ctx.arc(targetX * scale, targetY * scale, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Local Player Directional Triangle
+  ctx.save();
+  ctx.translate(px * scale, py * scale);
+  ctx.rotate(pAngle);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.moveTo(4.5, 0);
+  ctx.lineTo(-3, -3);
+  ctx.lineTo(-1.5, 0);
+  ctx.lineTo(-3, 3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}

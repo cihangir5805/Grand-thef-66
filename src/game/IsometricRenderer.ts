@@ -1,0 +1,1462 @@
+import {
+  CITY_BUILDINGS,
+  CITY_LOCATIONS,
+  ROAD_LINES_X,
+  ROAD_LINES_Y,
+  ROAD_WIDTH,
+  WORLD_COLLIDERS,
+  WORLD_SIZE,
+} from './cityWorld';
+import {
+  AIRPORT_APRON,
+  AIRPORT_BOUNDS,
+  AIRPORT_RUNWAY,
+  AIRPORT_RUNWAY_CROSS,
+  BAY_BOUNDS,
+  DIRT_ROAD_POINTS,
+  getTerrainHeight,
+} from './terrain';
+import {
+  getAircraftById,
+  getRoleById,
+  getVehicleById,
+  getWeaponById,
+  isAircraftType,
+} from '../data/gameCatalog';
+import type {
+  CharacterAppearanceSpec,
+  CityBuilding,
+  FarmAnimal,
+  GraphicsQuality,
+  InteriorDefinition,
+  InteriorNpc,
+  InteriorProp,
+  MissionStep,
+  NpcPedestrian,
+  ProjectileTracer,
+  RoomMember,
+  WeaponId,
+  WorkplaceNpc,
+  WorldParticle,
+  WorldVehicle,
+} from '../types/game';
+
+export interface RenderState {
+  player: {
+    x: number;
+    y: number;
+    z?: number;
+    angle: number;
+    inVehicle: boolean;
+    roleId: string;
+    name: string;
+    walkPhase: number;
+    attackTimer?: number;
+    hitTimer?: number;
+    speed: number;
+    selectedWeapon?: WeaponId;
+    muzzleFlashTimer?: number;
+  };
+  camera: {
+    x: number;
+    y: number;
+  };
+  vehicles: WorldVehicle[];
+  pedestrians: NpcPedestrian[];
+  workplaceNpcs?: WorkplaceNpc[];
+  farmAnimals?: FarmAnimal[];
+  tracers?: ProjectileTracer[];
+  particles?: WorldParticle[];
+  remoteMembers: Array<
+    RoomMember & {
+      renderX: number;
+      renderY: number;
+      renderZ?: number;
+    }
+  >;
+  activeMissionStep: MissionStep | null;
+  nearLocationId: string | null;
+  nearDoorId: string | null;
+  quality: GraphicsQuality;
+  timeSec: number;
+}
+
+export interface InteriorRenderState {
+  interior: InteriorDefinition;
+  player: {
+    x: number;
+    y: number;
+    angle: number;
+    walkPhase: number;
+    roleId: string;
+    name: string;
+  };
+  npcs: InteriorNpc[];
+  nearPropId: string | null;
+  nearExit: boolean;
+  isWorkingCashier: boolean;
+  timeSec: number;
+}
+
+const ISO_SCALE_X = 0.86;
+const ISO_SCALE_Y = 0.43;
+
+export function worldToIso(wx: number, wy: number): { ix: number; iy: number } {
+  return {
+    ix: (wx - wy) * ISO_SCALE_X,
+    iy: (wx + wy) * ISO_SCALE_Y,
+  };
+}
+
+export function isoVectorToWorld(dx: number, dy: number): { wx: number; wy: number } {
+  const ux = dx / ISO_SCALE_X;
+  const uy = dy / ISO_SCALE_Y;
+  return {
+    wx: (ux + uy) * 0.5,
+    wy: (uy - ux) * 0.5,
+  };
+}
+
+export function renderIsometricWorld(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  state: RenderState
+) {
+  const camElev = getTerrainHeight(state.camera.x, state.camera.y);
+  const camIso = worldToIso(state.camera.x, state.camera.y);
+  const offsetX = width * 0.5 - camIso.ix;
+  const offsetY = height * 0.5 - camIso.iy + camElev * 0.65;
+
+  ctx.fillStyle = '#0B1017';
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.save();
+  ctx.translate(offsetX, offsetY);
+
+  drawGroundAndRoads(ctx, state.quality, state.timeSec);
+  drawInteractiveZones(
+    ctx,
+    state.activeMissionStep,
+    state.nearLocationId,
+    state.nearDoorId,
+    state.timeSec
+  );
+
+  type DrawItem = { depth: number; draw: () => void };
+  const drawList: DrawItem[] = [];
+
+  for (const col of WORLD_COLLIDERS) {
+    const pIso = worldToIso(col.x, col.y);
+    const sx = pIso.ix + offsetX;
+    const sy = pIso.iy + offsetY;
+    if (sx < -120 || sx > width + 120 || sy < -120 || sy > height + 120) continue;
+    const elev = getTerrainHeight(col.x, col.y);
+    drawList.push({
+      depth: col.x + col.y + 4,
+      draw: () => drawWorldCollider2D(ctx, col.kind, col.x, col.y, elev, col.scale),
+    });
+  }
+
+  for (const b of CITY_BUILDINGS) {
+    const bCenterIso = worldToIso(b.x + b.w * 0.5, b.y + b.h * 0.5);
+    const sx = bCenterIso.ix + offsetX;
+    const sy = bCenterIso.iy + offsetY;
+    if (sx < -440 || sx > width + 440 || sy < -440 || sy > height + 480) continue;
+
+    const baseElev = getTerrainHeight(b.x + b.w * 0.5, b.y + b.h * 0.5);
+    drawList.push({
+      depth: b.x + b.w + b.y + b.h,
+      draw: () => drawBuilding(ctx, b, state.quality, baseElev),
+    });
+  }
+
+  for (const v of state.vehicles) {
+    const terrainH = getTerrainHeight(v.x, v.y);
+    const vIso = worldToIso(v.x, v.y);
+    const sx = vIso.ix + offsetX;
+    const sy = vIso.iy + offsetY - ((v.z || 0) + terrainH) * 0.9;
+    if (sx < -220 || sx > width + 220 || sy < -220 || sy > height + 220) continue;
+
+    const altitudeBias = (v.z || 0) > 10 ? 3500 : 12;
+    drawList.push({
+      depth: v.x + v.y + altitudeBias,
+      draw: () =>
+        v.isAircraft
+          ? drawIsoAircraft(ctx, v, state.timeSec)
+          : drawIsoVehicle(ctx, v, state.quality, state.timeSec, terrainH),
+    });
+  }
+
+  for (const ped of state.pedestrians) {
+    const pIso = worldToIso(ped.x, ped.y);
+    const sx = pIso.ix + offsetX;
+    const sy = pIso.iy + offsetY;
+    if (sx < -100 || sx > width + 100 || sy < -100 || sy > height + 100) continue;
+    const elev = getTerrainHeight(ped.x, ped.y);
+    drawList.push({
+      depth: ped.x + ped.y + 8,
+      draw: () =>
+        drawIsoCharacter(
+          ctx,
+          ped.x,
+          ped.y,
+          elev,
+          ped.coatColor,
+          ped.isPolice ? '#38BDF8' : '#94A3B8',
+          ped.walkPhase,
+          ped.isPolice ? 'Polis' : '',
+          0,
+          ped.hitTimer > 0
+        ),
+    });
+  }
+
+  if (state.workplaceNpcs) {
+    for (const wNpc of state.workplaceNpcs) {
+      const nIso = worldToIso(wNpc.x, wNpc.y);
+      const sx = nIso.ix + offsetX;
+      const sy = nIso.iy + offsetY;
+      if (sx < -150 || sx > width + 150 || sy < -150 || sy > height + 150) continue;
+      const elev = getTerrainHeight(wNpc.x, wNpc.y);
+      drawList.push({
+        depth: wNpc.x + wNpc.y + 9,
+        draw: () =>
+          drawIsoCharacter(
+            ctx,
+            wNpc.x,
+            wNpc.y,
+            elev,
+            wNpc.appearance.jacketHex,
+            '#E5A93C',
+            0,
+            wNpc.name,
+            0,
+            false,
+            wNpc.appearance
+          ),
+      });
+    }
+  }
+
+  if (state.farmAnimals) {
+    for (const a of state.farmAnimals) {
+      const aIso = worldToIso(a.x, a.y);
+      const sx = aIso.ix + offsetX;
+      const sy = aIso.iy + offsetY;
+      if (sx < -100 || sx > width + 100 || sy < -100 || sy > height + 100) continue;
+      const elev = getTerrainHeight(a.x, a.y);
+      drawList.push({
+        depth: a.x + a.y + 7,
+        draw: () => drawIsoAnimal(ctx, a.x, a.y, elev, a.species),
+      });
+    }
+  }
+
+  for (const m of state.remoteMembers) {
+    const rIso = worldToIso(m.renderX, m.renderY);
+    const sx = rIso.ix + offsetX;
+    const sy = rIso.iy + offsetY;
+    if (sx < -180 || sx > width + 180 || sy < -180 || sy > height + 180) continue;
+
+    const roleDef = getRoleById(m.role);
+    const elev = getTerrainHeight(m.renderX, m.renderY) + (m.renderZ ?? m.z ?? 0);
+    const isAir = isAircraftType(m.vehicleType);
+    if (m.inVehicle && m.vehicleType !== 'none') {
+      const color = isAir
+        ? getAircraftById(m.vehicleType).colorPrimary
+        : getVehicleById(m.vehicleType).colorPrimary;
+      drawList.push({
+        depth: m.renderX + m.renderY + 12,
+        draw: () => {
+          const fakeVeh: WorldVehicle = {
+            id: m.uid,
+            type: m.vehicleType === 'none' ? 'tofas' : m.vehicleType,
+            isAircraft: isAir,
+            isPolice: m.vehicleType === 'police',
+            x: m.renderX,
+            y: m.renderY,
+            z: isAir ? 15 : 0,
+            pitch: 0,
+            roll: 0,
+            gearDown: true,
+            angle: m.angle,
+            speed: 0,
+            health: 100,
+            doorOpenTimer: 0,
+            isTraffic: false,
+            color,
+            occupiedByPlayer: true,
+          };
+          if (isAir) drawIsoAircraft(ctx, fakeVeh, state.timeSec);
+          else drawIsoVehicle(ctx, fakeVeh, state.quality, state.timeSec, elev);
+          drawFloatingNameplate(
+            ctx,
+            m.renderX,
+            m.renderY,
+            m.displayName,
+            roleDef.profession,
+            roleDef.accentHex,
+            elev * 0.65
+          );
+        },
+      });
+    } else {
+      drawList.push({
+        depth: m.renderX + m.renderY + 10,
+        draw: () => {
+          drawIsoCharacter(
+            ctx,
+            m.renderX,
+            m.renderY,
+            elev,
+            roleDef.coatHex,
+            roleDef.accentHex,
+            m.animState === 'walk' || m.animState === 'run' ? state.timeSec * 6 : 0,
+            '',
+            0,
+            false,
+            roleDef.appearance
+          );
+          drawFloatingNameplate(
+            ctx,
+            m.renderX,
+            m.renderY,
+            m.displayName,
+            roleDef.profession,
+            roleDef.accentHex,
+            elev * 0.65
+          );
+        },
+      });
+    }
+  }
+
+  const playerElev = getTerrainHeight(state.player.x, state.player.y) + (state.player.z || 0);
+  if (!state.player.inVehicle) {
+    const roleDef = getRoleById(state.player.roleId);
+    drawList.push({
+      depth: state.player.x + state.player.y + 10,
+      draw: () => {
+        drawIsoCharacter(
+          ctx,
+          state.player.x,
+          state.player.y,
+          playerElev,
+          roleDef.coatHex,
+          roleDef.accentHex,
+          state.player.walkPhase,
+          state.player.name,
+          state.player.attackTimer ?? 0,
+          (state.player.hitTimer ?? 0) > 0,
+          roleDef.appearance,
+          state.player.selectedWeapon,
+          state.player.muzzleFlashTimer ?? 0,
+          state.player.angle
+        );
+      },
+    });
+  } else {
+    const roleDef = getRoleById(state.player.roleId);
+    const zLift = playerElev * 0.65;
+    drawList.push({
+      depth: state.player.x + state.player.y + (zLift > 10 ? 3505 : 16),
+      draw: () => {
+        drawFloatingNameplate(
+          ctx,
+          state.player.x,
+          state.player.y,
+          state.player.name,
+          roleDef.profession,
+          '#E5A93C',
+          zLift
+        );
+      },
+    });
+  }
+
+  drawList.sort((a, b) => a.depth - b.depth);
+  for (const item of drawList) {
+    item.draw();
+  }
+
+  // Bullet tracers in 2D isometric space
+  if (state.tracers && state.tracers.length > 0) {
+    ctx.save();
+    for (const tr of state.tracers) {
+      const p1 = worldToIso(tr.x1, tr.y1);
+      const p2 = worldToIso(tr.x2, tr.y2);
+      const alpha = Math.max(0.15, tr.life / Math.max(0.01, tr.maxLife));
+      ctx.strokeStyle = tr.color;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(p1.ix, p1.iy - 14 - tr.z1 * 0.65);
+      ctx.lineTo(p2.ix, p2.iy - 14 - tr.z2 * 0.65);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Sparks, smoke, tire dust, and explosion particles
+  if (state.particles && state.particles.length > 0) {
+    ctx.save();
+    for (const pt of state.particles) {
+      const pp = worldToIso(pt.x, pt.y);
+      const alpha = Math.max(0, pt.life / Math.max(0.01, pt.maxLife));
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pp.ix, pp.iy - pt.z * 0.7, pt.size * (0.6 + alpha * 0.6), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  if (state.activeMissionStep) {
+    drawMissionCompass(
+      ctx,
+      state.player.x,
+      state.player.y,
+      state.activeMissionStep.targetX,
+      state.activeMissionStep.targetY,
+      state.timeSec
+    );
+  }
+
+  ctx.restore();
+}
+
+export function renderInterior2D(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  state: InteriorRenderState
+) {
+  const { interior } = state;
+  ctx.fillStyle = '#090D14';
+  ctx.fillRect(0, 0, width, height);
+
+  const scale = Math.min((width - 36) / interior.width, (height - 130) / interior.height, 1.35);
+  const ox = (width - interior.width * scale) * 0.5;
+  const oy = (height - interior.height * scale) * 0.5 - 10;
+
+  ctx.save();
+  ctx.translate(ox, oy);
+  ctx.scale(scale, scale);
+
+  ctx.fillStyle = interior.wallColor;
+  ctx.beginPath();
+  ctx.roundRect(-14, -22, interior.width + 28, interior.height + 34, 14);
+  ctx.fill();
+
+  ctx.fillStyle = interior.floorColor;
+  ctx.beginPath();
+  ctx.roundRect(0, 0, interior.width, interior.height, 8);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.08)';
+  ctx.lineWidth = 1;
+  for (let gx = 40; gx < interior.width; gx += 40) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 0);
+    ctx.lineTo(gx, interior.height);
+    ctx.stroke();
+  }
+  for (let gy = 40; gy < interior.height; gy += 40) {
+    ctx.beginPath();
+    ctx.moveTo(0, gy);
+    ctx.lineTo(interior.width, gy);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#0F172A';
+  ctx.fillRect(14, -18, interior.width - 28, 28);
+  ctx.font = '700 14px "Barlow Condensed", sans-serif';
+  ctx.fillStyle = '#F8FAFC';
+  ctx.textAlign = 'center';
+  ctx.fillText(interior.name.toUpperCase(), interior.width * 0.5, 1);
+
+  const exitPulse = 0.7 + Math.sin(state.timeSec * 4) * 0.2;
+  ctx.fillStyle = state.nearExit ? '#E5A93C' : `rgba(229, 169, 60, ${exitPulse * 0.55})`;
+  ctx.beginPath();
+  ctx.roundRect(interior.exitDoorX - 44, interior.exitDoorY - 14, 88, 26, 5);
+  ctx.fill();
+  ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#0F172A';
+  ctx.textAlign = 'center';
+  ctx.fillText('ÇIKIŞ KAPISI', interior.exitDoorX, interior.exitDoorY + 3);
+
+  for (const prop of interior.props) {
+    drawInteriorProp2D(ctx, prop, state.nearPropId === prop.id, state.timeSec);
+  }
+
+  if (state.isWorkingCashier) {
+    ctx.strokeStyle = '#34D399';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(445, 225, 160, 100);
+    ctx.setLineDash([]);
+  }
+
+  for (const npc of state.npcs) {
+    drawTopDownPerson(ctx, npc.x, npc.y, npc.shirtColor, '#E2B49A', npc.name, 0);
+  }
+
+  const roleDef = getRoleById(state.player.roleId);
+  drawTopDownPerson(
+    ctx,
+    state.player.x,
+    state.player.y,
+    roleDef.coatHex,
+    roleDef.accentHex,
+    state.player.name,
+    state.player.walkPhase
+  );
+
+  ctx.restore();
+}
+
+function drawInteriorProp2D(
+  ctx: CanvasRenderingContext2D,
+  prop: InteriorProp,
+  isNear: boolean,
+  timeSec: number
+) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.beginPath();
+  ctx.roundRect(prop.x + 4, prop.y + 5, prop.w, prop.h, 5);
+  ctx.fill();
+
+  ctx.fillStyle = prop.color;
+  ctx.beginPath();
+  ctx.roundRect(prop.x, prop.y, prop.w, prop.h, 5);
+  ctx.fill();
+
+  if (prop.kind === 'shelf') {
+    ctx.fillStyle = prop.accentColor || '#E5A93C';
+    for (let sx = prop.x + 12; sx < prop.x + prop.w - 14; sx += 24) {
+      ctx.fillRect(sx, prop.y + 8, 16, 12);
+      ctx.fillRect(sx, prop.y + prop.h - 18, 16, 10);
+    }
+  } else if (prop.kind === 'fridge') {
+    ctx.fillStyle = '#E0F2FE';
+    ctx.fillRect(prop.x + 8, prop.y + 8, prop.w - 16, prop.h - 16);
+    ctx.strokeStyle = '#0284C7';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(prop.x + 8, prop.y + 8, prop.w - 16, prop.h - 16);
+  } else if (prop.kind === 'checkout') {
+    ctx.fillStyle = '#090D14';
+    ctx.fillRect(prop.x + 10, prop.y + 12, prop.w * 0.55, prop.h - 24);
+    ctx.fillStyle = prop.accentColor || '#38BDF8';
+    ctx.fillRect(prop.x + prop.w * 0.7, prop.y + 14, 24, 20);
+  } else if (prop.kind === 'gun_rack') {
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(prop.x + 6, prop.y + 6, prop.w - 12, prop.h - 12);
+    ctx.fillStyle = prop.accentColor || '#E5A93C';
+    for (let gx = prop.x + 12; gx < prop.x + prop.w - 14; gx += 18) {
+      ctx.fillRect(gx, prop.y + 10, 6, prop.h - 20);
+    }
+  }
+
+  if (isNear) {
+    const pulse = 2 + Math.sin(timeSec * 6);
+    ctx.strokeStyle = '#E5A93C';
+    ctx.lineWidth = Math.max(2, pulse);
+    ctx.beginPath();
+    ctx.roundRect(prop.x - 3, prop.y - 3, prop.w + 6, prop.h + 6, 7);
+    ctx.stroke();
+  }
+
+  if (prop.label) {
+    ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    const textW = Math.min(prop.w + 30, ctx.measureText(prop.label).width + 12);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+    ctx.beginPath();
+    ctx.roundRect(prop.x + prop.w * 0.5 - textW * 0.5, prop.y - 16, textW, 14, 4);
+    ctx.fill();
+    ctx.fillStyle = isNear ? '#FDE68A' : '#E2E8F0';
+    ctx.fillText(prop.label, prop.x + prop.w * 0.5, prop.y - 6);
+  }
+
+  ctx.restore();
+}
+
+function drawTopDownPerson(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  coatColor: string,
+  accentColor: string,
+  name: string,
+  walkPhase: number
+) {
+  const bob = Math.sin(walkPhase) * 2;
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.beginPath();
+  ctx.ellipse(x + 2, y + 4, 13, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = coatColor;
+  ctx.beginPath();
+  ctx.roundRect(x - 11, y - 9 + bob * 0.5, 22, 18, 6);
+  ctx.fill();
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#E2B49A';
+  ctx.beginPath();
+  ctx.arc(x, y - 2, 7.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (name) {
+    ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#0F172A';
+    ctx.fillText(name, x + 1, y - 15);
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillText(name, x, y - 16);
+  }
+}
+
+function drawGroundAndRoads(
+  ctx: CanvasRenderingContext2D,
+  quality: GraphicsQuality,
+  timeSec: number
+) {
+  drawIsoQuad(ctx, 0, 0, WORLD_SIZE, WORLD_SIZE, '#1D2B22');
+  drawIsoQuad(ctx, 80, 120, 2360, 1950, '#151B26');
+  drawIsoQuad(ctx, 1365, 1170, 240, 260, '#22472B'); // Şehir Parkı
+
+  // Expanded GTA-style International Airport Complex
+  drawIsoQuad(
+    ctx,
+    AIRPORT_BOUNDS.xMin,
+    AIRPORT_BOUNDS.yMin,
+    AIRPORT_BOUNDS.xMax - AIRPORT_BOUNDS.xMin,
+    AIRPORT_BOUNDS.yMax - AIRPORT_BOUNDS.yMin,
+    '#1F2937'
+  );
+  drawIsoQuad(ctx, AIRPORT_APRON.x, AIRPORT_APRON.y, AIRPORT_APRON.w, AIRPORT_APRON.h, '#2C3748');
+  drawIsoQuad(ctx, 3360, 860, 500, 660, '#293444'); // East Hangar Apron
+
+  // Runway 18/36 (North-South)
+  drawIsoQuad(
+    ctx,
+    AIRPORT_RUNWAY.x - AIRPORT_RUNWAY.w * 0.5,
+    AIRPORT_RUNWAY.y,
+    AIRPORT_RUNWAY.w,
+    AIRPORT_RUNWAY.h,
+    '#0E121B'
+  );
+
+  // Cross Runway 09/27 (East-West)
+  drawIsoQuad(
+    ctx,
+    AIRPORT_RUNWAY_CROSS.x,
+    AIRPORT_RUNWAY_CROSS.y,
+    AIRPORT_RUNWAY_CROSS.w,
+    AIRPORT_RUNWAY_CROSS.h,
+    '#101520'
+  );
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(248, 250, 252, 0.78)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([28, 24]);
+  const rStart = worldToIso(AIRPORT_RUNWAY.x, AIRPORT_RUNWAY.y + 70);
+  const rEnd = worldToIso(AIRPORT_RUNWAY.x, AIRPORT_RUNWAY.y + AIRPORT_RUNWAY.h - 70);
+  ctx.beginPath();
+  ctx.moveTo(rStart.ix, rStart.iy);
+  ctx.lineTo(rEnd.ix, rEnd.iy);
+  ctx.stroke();
+
+  const crStart = worldToIso(
+    AIRPORT_RUNWAY_CROSS.x + 60,
+    AIRPORT_RUNWAY_CROSS.y + AIRPORT_RUNWAY_CROSS.h * 0.5
+  );
+  const crEnd = worldToIso(
+    AIRPORT_RUNWAY_CROSS.x + AIRPORT_RUNWAY_CROSS.w - 60,
+    AIRPORT_RUNWAY_CROSS.y + AIRPORT_RUNWAY_CROSS.h * 0.5
+  );
+  ctx.beginPath();
+  ctx.moveTo(crStart.ix, crStart.iy);
+  ctx.lineTo(crEnd.ix, crEnd.iy);
+  ctx.stroke();
+
+  // Yellow taxiway lines connecting apron to runway
+  ctx.strokeStyle = '#FACC15';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([12, 12]);
+  for (const ty of [480, 920, 1460, 1840]) {
+    const t1 = worldToIso(AIRPORT_APRON.x + 70, ty);
+    const t2 = worldToIso(AIRPORT_RUNWAY.x - 120, ty);
+    ctx.beginPath();
+    ctx.moveTo(t1.ix, t1.iy);
+    ctx.lineTo(t2.ix, t2.iy);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  drawIsoQuad(
+    ctx,
+    BAY_BOUNDS.xMin,
+    BAY_BOUNDS.yMin,
+    BAY_BOUNDS.xMax - BAY_BOUNDS.xMin,
+    BAY_BOUNDS.yMax - BAY_BOUNDS.yMin,
+    '#0B253A'
+  );
+
+  if (quality === 'yuksek') {
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 5; i++) {
+      const wy = BAY_BOUNDS.yMin + 70 + i * 95;
+      const p1 = worldToIso(160 + Math.sin(timeSec + i) * 24, wy);
+      const p2 = worldToIso(2350, wy);
+      ctx.beginPath();
+      ctx.moveTo(p1.ix, p1.iy);
+      ctx.lineTo(p2.ix, p2.iy);
+      ctx.stroke();
+    }
+  }
+
+  drawIsoQuad(
+    ctx,
+    BAY_BOUNDS.bridgeX - BAY_BOUNDS.bridgeHalfW,
+    1980,
+    BAY_BOUNDS.bridgeHalfW * 2,
+    620,
+    '#252D3D'
+  );
+
+  ctx.save();
+  ctx.strokeStyle = '#6B4F35';
+  ctx.lineWidth = 52;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  DIRT_ROAD_POINTS.forEach(([dx, dy], idx) => {
+    const p = worldToIso(dx, dy);
+    if (idx === 0) ctx.moveTo(p.ix, p.iy);
+    else ctx.lineTo(p.ix, p.iy);
+  });
+  ctx.stroke();
+  ctx.restore();
+
+  const half = ROAD_WIDTH / 2;
+  const sw = half + 21;
+
+  for (const ly of ROAD_LINES_Y) {
+    drawIsoQuad(ctx, 80, ly - sw, 2340, sw * 2, '#212836');
+    drawIsoQuad(ctx, 80, ly - half, 2340, ROAD_WIDTH, '#12161F');
+  }
+  for (const lx of ROAD_LINES_X) {
+    drawIsoQuad(ctx, lx - sw, 80, sw * 2, 1980, '#212836');
+    drawIsoQuad(ctx, lx - half, 80, ROAD_WIDTH, 1980, '#12161F');
+  }
+
+  drawIsoQuad(ctx, 2320, 1150, 180, 140, '#18202C');
+  drawIsoQuad(ctx, 2320, 1650, 180, 130, '#18202C');
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(229, 169, 60, 0.42)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([14, 16]);
+  for (const ly of ROAD_LINES_Y) {
+    const hStart = worldToIso(110, ly);
+    const hEnd = worldToIso(2390, ly);
+    ctx.beginPath();
+    ctx.moveTo(hStart.ix, hStart.iy);
+    ctx.lineTo(hEnd.ix, hEnd.iy);
+    ctx.stroke();
+  }
+  for (const lx of ROAD_LINES_X) {
+    const vStart = worldToIso(lx, 110);
+    const vEnd = worldToIso(lx, 2030);
+    ctx.beginPath();
+    ctx.moveTo(vStart.ix, vStart.iy);
+    ctx.lineTo(vEnd.ix, vEnd.iy);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawIsoQuad(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fill: string
+) {
+  const p0 = worldToIso(x, y);
+  const p1 = worldToIso(x + w, y);
+  const p2 = worldToIso(x + w, y + h);
+  const p3 = worldToIso(x, y + h);
+
+  ctx.beginPath();
+  ctx.moveTo(p0.ix, p0.iy);
+  ctx.lineTo(p1.ix, p1.iy);
+  ctx.lineTo(p2.ix, p2.iy);
+  ctx.lineTo(p3.ix, p3.iy);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+function drawWorldCollider2D(
+  ctx: CanvasRenderingContext2D,
+  kind: string,
+  x: number,
+  y: number,
+  elev: number,
+  scale: number
+) {
+  const p = worldToIso(x, y);
+  const lift = elev * 0.65;
+  if (kind === 'tree') {
+    ctx.fillStyle = '#452A19';
+    ctx.fillRect(p.ix - 3 * scale, p.iy - 14 * scale - lift, 6 * scale, 14 * scale);
+    ctx.fillStyle = '#1B4332';
+    ctx.beginPath();
+    ctx.arc(p.ix, p.iy - 22 * scale - lift, 12 * scale, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'rock') {
+    ctx.fillStyle = '#64748B';
+    ctx.beginPath();
+    ctx.ellipse(p.ix, p.iy - 6 * scale - lift, 15 * scale, 10 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#DC2626';
+    ctx.fillRect(p.ix - 12, p.iy - 16 - lift, 24, 14);
+  }
+}
+
+function drawInteractiveZones(
+  ctx: CanvasRenderingContext2D,
+  activeMissionStep: MissionStep | null,
+  nearLocationId: string | null,
+  nearDoorId: string | null,
+  timeSec: number
+) {
+  for (const loc of CITY_LOCATIONS) {
+    const elev = getTerrainHeight(loc.x, loc.y) * 0.65;
+    const p = worldToIso(loc.x, loc.y);
+    const isNear = nearLocationId === loc.id;
+    const pulse = 1 + Math.sin(timeSec * 3.5) * 0.08;
+
+    ctx.save();
+    ctx.translate(p.ix, p.iy - elev);
+    ctx.scale(1, 0.5);
+    ctx.beginPath();
+    ctx.arc(0, 0, loc.radius * 0.52 * pulse, 0, Math.PI * 2);
+    ctx.fillStyle = isNear ? 'rgba(229, 169, 60, 0.28)' : 'rgba(148, 163, 184, 0.14)';
+    ctx.fill();
+    ctx.lineWidth = isNear ? 3 : 2;
+    ctx.strokeStyle = isNear ? '#E5A93C' : 'rgba(229, 169, 60, 0.55)';
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = isNear ? '#FDE68A' : 'rgba(241, 245, 249, 0.78)';
+    ctx.fillText(loc.name, p.ix, p.iy - 22 - elev);
+  }
+
+  for (const b of CITY_BUILDINGS) {
+    if (!b.enterableId || b.doorX === undefined || b.doorY === undefined) continue;
+    const dp = worldToIso(b.doorX, b.doorY);
+    const isNear = nearDoorId === b.enterableId;
+    const pulse = 1 + Math.sin(timeSec * 4.5) * 0.12;
+
+    ctx.save();
+    ctx.translate(dp.ix, dp.iy);
+    ctx.scale(1, 0.5);
+    ctx.beginPath();
+    ctx.arc(0, 0, 26 * pulse, 0, Math.PI * 2);
+    ctx.fillStyle = isNear ? 'rgba(52, 211, 153, 0.42)' : 'rgba(56, 189, 248, 0.22)';
+    ctx.fill();
+    ctx.lineWidth = isNear ? 3 : 2;
+    ctx.strokeStyle = isNear ? '#34D399' : '#38BDF8';
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = isNear ? '#6EE7B7' : '#BAE6FD';
+    ctx.fillText('GİRİŞ', dp.ix, dp.iy - 14);
+  }
+
+  if (activeMissionStep) {
+    const elev = getTerrainHeight(activeMissionStep.targetX, activeMissionStep.targetY) * 0.65;
+    const mp = worldToIso(activeMissionStep.targetX, activeMissionStep.targetY);
+    const pulse = 1 + Math.sin(timeSec * 5) * 0.15;
+
+    ctx.save();
+    ctx.translate(mp.ix, mp.iy - elev);
+    ctx.scale(1, 0.5);
+    ctx.beginPath();
+    ctx.arc(0, 0, 52 * pulse, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(229, 169, 60, 0.25)';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#FBBF24';
+    ctx.stroke();
+    ctx.restore();
+
+    const grad = ctx.createLinearGradient(mp.ix, mp.iy - elev, mp.ix, mp.iy - elev - 90);
+    grad.addColorStop(0, 'rgba(251, 191, 36, 0.55)');
+    grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(mp.ix - 10, mp.iy - elev - 90, 20, 90);
+  }
+}
+
+function drawBuilding(
+  ctx: CanvasRenderingContext2D,
+  b: CityBuilding,
+  quality: GraphicsQuality,
+  baseElev = 0
+) {
+  const b0 = worldToIso(b.x, b.y);
+  const b1 = worldToIso(b.x + b.w, b.y);
+  const b2 = worldToIso(b.x + b.w, b.y + b.h);
+  const b3 = worldToIso(b.x, b.y + b.h);
+  const lift = baseElev * 0.65;
+  const z = b.height;
+
+  if (quality === 'yuksek') {
+    ctx.beginPath();
+    ctx.moveTo(b1.ix, b1.iy - lift);
+    ctx.lineTo(b1.ix + 24, b1.iy + 12 - lift);
+    ctx.lineTo(b2.ix + 24, b2.iy + 12 - lift);
+    ctx.lineTo(b3.ix + 16, b3.iy + 10 - lift);
+    ctx.lineTo(b2.ix, b2.iy - lift);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+    ctx.fill();
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(b3.ix, b3.iy - lift);
+  ctx.lineTo(b2.ix, b2.iy - lift);
+  ctx.lineTo(b2.ix, b2.iy - z - lift);
+  ctx.lineTo(b3.ix, b3.iy - z - lift);
+  ctx.closePath();
+  ctx.fillStyle = b.wallColor;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(b2.ix, b2.iy - lift);
+  ctx.lineTo(b1.ix, b1.iy - lift);
+  ctx.lineTo(b1.ix, b1.iy - z - lift);
+  ctx.lineTo(b2.ix, b2.iy - z - lift);
+  ctx.closePath();
+  ctx.fillStyle = b.sideColor;
+  ctx.fill();
+  ctx.stroke();
+
+  if (b.windowGlow) {
+    const rows = Math.max(2, Math.floor(z / 30));
+    ctx.fillStyle = b.windowGlow;
+    ctx.globalAlpha = 0.45;
+    for (let r = 1; r < rows; r++) {
+      const wy = r * 26 + lift;
+      for (let c = 0.2; c <= 0.8; c += 0.3) {
+        const lx = b3.ix + (b2.ix - b3.ix) * c;
+        const ly = b3.iy + (b2.iy - b3.iy) * c - wy;
+        ctx.fillRect(lx - 4, ly - 5, 8, 6);
+
+        const rx = b2.ix + (b1.ix - b2.ix) * c;
+        const ry = b2.iy + (b1.iy - b2.iy) * c - wy;
+        ctx.fillRect(rx - 4, ry - 5, 8, 6);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(b0.ix, b0.iy - z - lift);
+  ctx.lineTo(b1.ix, b1.iy - z - lift);
+  ctx.lineTo(b2.ix, b2.iy - z - lift);
+  ctx.lineTo(b3.ix, b3.iy - z - lift);
+  ctx.closePath();
+  ctx.fillStyle = b.roofColor;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.stroke();
+
+  const roofCenterX = (b0.ix + b2.ix) * 0.5;
+  const roofCenterY = (b0.iy + b2.iy) * 0.5 - z - lift;
+
+  if (b.brandKind === 'mosque') {
+    ctx.fillStyle = '#065F46';
+    ctx.beginPath();
+    ctx.arc(roofCenterX, roofCenterY - 8, 28, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(b1.ix - 12, b1.iy - z - lift - 65, 10, 65);
+  }
+
+  if (b.hasHelipad) {
+    ctx.save();
+    ctx.translate(roofCenterX, roofCenterY);
+    ctx.scale(1, 0.5);
+    ctx.beginPath();
+    ctx.arc(0, 0, 30, 0, Math.PI * 2);
+    ctx.strokeStyle = '#E5A93C';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (b.brandKind === 'hospital') {
+    ctx.fillStyle = '#DC2626';
+    ctx.fillRect(roofCenterX - 12, roofCenterY - 4, 24, 8);
+    ctx.fillRect(roofCenterX - 4, roofCenterY - 12, 8, 24);
+  }
+
+  if (b.brandKind === 'airport_tower') {
+    ctx.fillStyle = '#0EA5E9';
+    ctx.beginPath();
+    ctx.arc(roofCenterX, roofCenterY - 14, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#F8FAFC';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#F59E0B';
+    ctx.fillRect(roofCenterX - 10, roofCenterY - 30, 20, 4);
+  }
+
+  if (b.brandKind === 'fuel_depot') {
+    ctx.fillStyle = '#E2E8F0';
+    ctx.beginPath();
+    ctx.arc(roofCenterX - 14, roofCenterY - 4, 11, 0, Math.PI * 2);
+    ctx.arc(roofCenterX + 14, roofCenterY - 4, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#DC2626';
+    ctx.fillRect(roofCenterX - 20, roofCenterY - 6, 40, 4);
+  }
+
+  if (b.brandKind === 'gunshop') {
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(roofCenterX, roofCenterY - 6, 10, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  if (b.label) {
+    ctx.font = '700 11px "Barlow Condensed", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle =
+      b.brandKind === 'a101'
+        ? '#0369A1'
+        : b.brandKind === 'bim'
+          ? '#DC2626'
+          : b.brandKind === 'hospital'
+            ? '#B91C1C'
+            : b.brandKind === 'gunshop'
+              ? '#FBBF24'
+              : 'rgba(253, 230, 138, 0.95)';
+    ctx.fillText(b.label, roofCenterX, roofCenterY + 2);
+  }
+}
+
+function drawIsoVehicle(
+  ctx: CanvasRenderingContext2D,
+  v: WorldVehicle,
+  quality: GraphicsQuality,
+  timeSec: number,
+  terrainH = 0
+) {
+  const pos = worldToIso(v.x, v.y);
+  const vehDef = getVehicleById(v.type);
+  const bodyColor = v.color || vehDef.colorPrimary;
+  const lift = terrainH * 0.65;
+
+  const dirIso = worldToIso(Math.cos(v.angle), Math.sin(v.angle));
+  const screenAngle = Math.atan2(dirIso.iy, dirIso.ix);
+
+  const isTwoWheeler = v.type === 'motor' || v.type === 'bisiklet';
+  const length = v.type === 'van' ? 42 : isTwoWheeler ? 24 : v.type === 'forklift' ? 28 : 36;
+  const width = v.type === 'van' ? 21 : isTwoWheeler ? 8 : v.type === 'forklift' ? 16 : 18;
+
+  ctx.save();
+  ctx.translate(pos.ix, pos.iy - lift);
+
+  if (quality === 'yuksek') {
+    ctx.save();
+    ctx.translate(3, 5);
+    ctx.rotate(screenAngle);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.roundRect(-length * 0.5, -width * 0.5, length, width, 4);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.rotate(screenAngle);
+
+  ctx.fillStyle = bodyColor;
+  ctx.beginPath();
+  ctx.roundRect(-length * 0.5, -width * 0.5, length, width, isTwoWheeler ? 3 : 4);
+  ctx.fill();
+  ctx.strokeStyle = v.health < 45 ? '#EF4444' : 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = v.health < 45 ? 1.8 : 1;
+  ctx.stroke();
+
+  if (v.type === 'forklift') {
+    ctx.fillStyle = '#94A3B8';
+    ctx.fillRect(length * 0.5, -width * 0.35, 10, 2.5);
+    ctx.fillRect(length * 0.5, width * 0.35 - 2.5, 10, 2.5);
+  } else if (!isTwoWheeler) {
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.roundRect(-length * 0.16, -width * 0.34, length * 0.38, width * 0.68, 2);
+    ctx.fill();
+  }
+
+  if (v.isPolice || v.type === 'police') {
+    const flash = Math.floor(timeSec * 8) % 2 === 0;
+    ctx.fillStyle = flash ? '#EF4444' : '#3B82F6';
+    ctx.fillRect(-3, -width * 0.38, 6, width * 0.38);
+    ctx.fillStyle = flash ? '#3B82F6' : '#EF4444';
+    ctx.fillRect(-3, 0, 6, width * 0.38);
+  }
+
+  ctx.fillStyle = '#FEF08A';
+  ctx.fillRect(length * 0.44, -width * 0.38, 3, 3.5);
+  ctx.fillRect(length * 0.44, width * 0.38 - 3.5, 3, 3.5);
+
+  ctx.fillStyle = '#EF4444';
+  ctx.fillRect(-length * 0.5, -width * 0.36, 2.5, 3.5);
+  ctx.fillRect(-length * 0.5, width * 0.36 - 3.5, 2.5, 3.5);
+
+  ctx.restore();
+}
+
+function drawIsoAircraft(
+  ctx: CanvasRenderingContext2D,
+  v: WorldVehicle,
+  timeSec: number
+) {
+  const pos = worldToIso(v.x, v.y);
+  const airDef = getAircraftById(v.type);
+  const rig = airDef.rigClass;
+  const span = Math.max(56, airDef.wingspan * 68);
+  const fuseLen = Math.max(54, airDef.length * 64);
+  const zLift = (v.z || 0) * 1.35;
+  const altScale = 1 + Math.min(0.45, (v.z || 0) / 380);
+
+  const dirIso = worldToIso(Math.cos(v.angle), Math.sin(v.angle));
+  const screenAngle = Math.atan2(dirIso.iy, dirIso.ix);
+
+  ctx.save();
+  ctx.translate(pos.ix, pos.iy);
+  ctx.rotate(screenAngle);
+  ctx.fillStyle = `rgba(0,0,0,${Math.max(0.16, 0.44 - (v.z || 0) * 0.0012)})`;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, fuseLen * 0.5, 9, 0, 0, Math.PI * 2);
+  ctx.ellipse(-2, 0, 10, span * 0.46, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(pos.ix, pos.iy - zLift);
+  ctx.scale(altScale, altScale);
+  ctx.rotate(screenAngle);
+
+  // Seaplane pontoons under fuselage
+  if (rig === 'seaplane') {
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(-14, -15, 32, 4.5);
+    ctx.fillRect(-14, 10.5, 32, 4.5);
+  }
+
+  // Main Wings by Rig Class
+  ctx.fillStyle = v.color || airDef.colorPrimary;
+  ctx.strokeStyle = airDef.colorAccent;
+  ctx.lineWidth = 1.5;
+
+  if (rig === 'fighter' || rig === 'jet') {
+    ctx.beginPath();
+    ctx.moveTo(14, 0);
+    ctx.lineTo(-14, -span * 0.48);
+    ctx.lineTo(-22, -span * 0.44);
+    ctx.lineTo(-12, 0);
+    ctx.lineTo(-22, span * 0.44);
+    ctx.lineTo(-14, span * 0.48);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (rig === 'airliner' || rig === 'cargo') {
+    ctx.beginPath();
+    ctx.moveTo(14, -7);
+    ctx.lineTo(-10, -span * 0.52);
+    ctx.lineTo(-22, -span * 0.49);
+    ctx.lineTo(-6, 7);
+    ctx.lineTo(-22, span * 0.49);
+    ctx.lineTo(-10, span * 0.52);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.roundRect(-8, -span * 0.5, rig === 'glider' ? 11 : 17, span, 4);
+    ctx.fill();
+    ctx.stroke();
+    if (rig === 'biplane') {
+      ctx.fillStyle = airDef.colorAccent;
+      ctx.beginPath();
+      ctx.roundRect(4, -span * 0.45, 13, span * 0.9, 3);
+      ctx.fill();
+    }
+  }
+
+  // Tailplane
+  ctx.fillStyle = airDef.colorPrimary;
+  ctx.beginPath();
+  ctx.roundRect(-fuseLen * 0.5, -14, 10, 28, 3);
+  ctx.fill();
+
+  // Fuselage
+  ctx.fillStyle = v.color || airDef.colorPrimary;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, fuseLen * 0.52, rig === 'cargo' || rig === 'airliner' ? 10 : 7.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Cockpit glass
+  ctx.fillStyle = '#0F172A';
+  ctx.beginPath();
+  ctx.ellipse(fuseLen * 0.22, 0, 9.5, 4.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Afterburner glow on jet & fighter
+  if ((rig === 'jet' || rig === 'fighter') && v.speed > 40) {
+    ctx.fillStyle = '#F97316';
+    ctx.beginPath();
+    ctx.arc(-fuseLen * 0.54, 0, 4.5 + Math.sin(timeSec * 30) * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Propellers (single nose prop or multi-engine wing props)
+  const bladeLen = v.speed > 5 ? 9 + Math.sin(timeSec * 45) * 3.5 : 10;
+  ctx.strokeStyle = '#94A3B8';
+  ctx.lineWidth = 2.2;
+  if (rig === 'prop' || rig === 'biplane' || rig === 'seaplane') {
+    ctx.beginPath();
+    ctx.moveTo(fuseLen * 0.52, -bladeLen);
+    ctx.lineTo(fuseLen * 0.52, bladeLen);
+    ctx.stroke();
+  } else if (rig === 'twin' || rig === 'cargo') {
+    for (const wy of [-span * 0.24, span * 0.24]) {
+      ctx.beginPath();
+      ctx.moveTo(11, wy - bladeLen * 0.75);
+      ctx.lineTo(11, wy + bladeLen * 0.75);
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawIsoAnimal(
+  ctx: CanvasRenderingContext2D,
+  wx: number,
+  wy: number,
+  elev: number,
+  species: 'cow' | 'sheep' | 'chicken'
+) {
+  const pos = worldToIso(wx, wy);
+  const lift = elev * 0.65;
+  ctx.save();
+  ctx.translate(pos.ix, pos.iy - lift);
+  if (species === 'cow') {
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(-7, -9, 14, 8);
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(-4, -9, 5, 6);
+    ctx.fillRect(5, -11, 5, 5);
+  } else if (species === 'sheep') {
+    ctx.fillStyle = '#F1F5F9';
+    ctx.beginPath();
+    ctx.arc(0, -6, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#27272A';
+    ctx.beginPath();
+    ctx.arc(5, -7, 3, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#FEF3C7';
+    ctx.beginPath();
+    ctx.arc(0, -4, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#DC2626';
+    ctx.fillRect(1, -8, 2, 2);
+  }
+  ctx.restore();
+}
+
+function drawIsoCharacter(
+  ctx: CanvasRenderingContext2D,
+  wx: number,
+  wy: number,
+  elev: number,
+  coatColor: string,
+  accentColor: string,
+  walkPhase: number,
+  nameLabel: string,
+  attackTimer: number,
+  isHit: boolean,
+  appearance?: CharacterAppearanceSpec,
+  weaponId?: WeaponId,
+  muzzleFlashTimer = 0,
+  facingAngle = 0
+) {
+  const pos = worldToIso(wx, wy);
+  const lift = elev * 0.65;
+  const bob = Math.abs(Math.sin(walkPhase)) * 2.5;
+
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(pos.ix, pos.iy + 2 - lift, 9, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const legOffset = Math.sin(walkPhase) * 3;
+  ctx.strokeStyle = appearance?.pantsHex || '#0F172A';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(pos.ix - 3, pos.iy - 6 - lift);
+  ctx.lineTo(pos.ix - 3 + legOffset, pos.iy + 1 - lift);
+  ctx.moveTo(pos.ix + 3, pos.iy - 6 - lift);
+  ctx.lineTo(pos.ix + 3 - legOffset, pos.iy + 1 - lift);
+  ctx.stroke();
+
+  ctx.fillStyle = isHit ? '#EF4444' : coatColor;
+  ctx.beginPath();
+  ctx.roundRect(pos.ix - 6, pos.iy - 19 - bob - lift, 12, 14, 3);
+  ctx.fill();
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  const headY = pos.iy - 24 - bob - lift;
+  ctx.fillStyle = appearance?.skinHex || '#E2B49A';
+  ctx.beginPath();
+  ctx.arc(pos.ix, headY, 4.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (appearance?.hairStyle === 'bald_sides') {
+    ctx.fillStyle = appearance.hairHex;
+    ctx.fillRect(pos.ix - 5.2, headY - 1.5, 2.2, 3);
+    ctx.fillRect(pos.ix + 3.0, headY - 1.5, 2.2, 3);
+  } else if (appearance?.hairStyle === 'takke') {
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillRect(pos.ix - 3.8, headY - 6, 7.6, 3.2);
+  } else if (appearance?.hairStyle === 'hardhat') {
+    ctx.fillStyle = appearance.hatHex || '#F97316';
+    ctx.beginPath();
+    ctx.arc(pos.ix, headY - 2, 5.2, Math.PI, 0);
+    ctx.fill();
+  }
+
+  // Held weapon & muzzle flash in 2D mode
+  if (weaponId && weaponId !== 'yumruk') {
+    const dirIso = worldToIso(Math.cos(facingAngle), Math.sin(facingAngle));
+    const scrAng = Math.atan2(dirIso.iy, dirIso.ix);
+    const wDef = getWeaponById(weaponId);
+    const wLen = weaponId === 'sopa' ? 13 : weaponId === 'tabanca' ? 9 : weaponId === 'keskin' ? 18 : 14;
+    ctx.save();
+    ctx.translate(pos.ix + Math.cos(scrAng) * 5, pos.iy - 14 - bob - lift + Math.sin(scrAng) * 3);
+    ctx.rotate(scrAng);
+    ctx.fillStyle = wDef.colorHex;
+    ctx.fillRect(0, -1.6, wLen, 3.2);
+    if (muzzleFlashTimer > 0) {
+      ctx.fillStyle = '#FEF08A';
+      ctx.beginPath();
+      ctx.arc(wLen + 3, 0, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  if (attackTimer > 0 && (!weaponId || weaponId === 'yumruk' || weaponId === 'sopa')) {
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(pos.ix, pos.iy - 14 - lift, 16, -Math.PI * 0.4, Math.PI * 0.4);
+    ctx.stroke();
+  }
+
+  if (nameLabel) {
+    ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillText(nameLabel, pos.ix, pos.iy - 34 - lift);
+  }
+}
+
+function drawFloatingNameplate(
+  ctx: CanvasRenderingContext2D,
+  wx: number,
+  wy: number,
+  name: string,
+  roleTitle: string,
+  accentHex: string,
+  zLift = 0
+) {
+  const pos = worldToIso(wx, wy);
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.font = '700 11px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillText(name, pos.ix, pos.iy - 36 - zLift);
+  ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = accentHex;
+  ctx.fillText(roleTitle, pos.ix, pos.iy - 25 - zLift);
+  ctx.restore();
+}
+
+function drawMissionCompass(
+  ctx: CanvasRenderingContext2D,
+  px: number,
+  py: number,
+  tx: number,
+  ty: number,
+  timeSec: number
+) {
+  const dx = tx - px;
+  const dy = ty - py;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 110) return;
+
+  const elev = getTerrainHeight(px, py) * 0.65;
+  const pIso = worldToIso(px, py);
+  const tIso = worldToIso(tx, ty);
+  const angle = Math.atan2(tIso.iy - pIso.iy, tIso.ix - pIso.ix);
+  const radius = 58 + Math.sin(timeSec * 4) * 3;
+  const ax = pIso.ix + Math.cos(angle) * radius;
+  const ay = pIso.iy - elev + Math.sin(angle) * radius;
+
+  ctx.save();
+  ctx.translate(ax, ay);
+  ctx.rotate(angle);
+  ctx.fillStyle = '#E5A93C';
+  ctx.beginPath();
+  ctx.moveTo(10, 0);
+  ctx.lineTo(-6, -6);
+  ctx.lineTo(-3, 0);
+  ctx.lineTo(-6, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}

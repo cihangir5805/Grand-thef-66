@@ -1,0 +1,444 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "Oyuncu Profili",
+      "description": "Oyuncunun kalıcı bakiye, itibar, envanter, araç modifiye, görünüm modu ve ayar verilerini tutar.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "cash": {
+          "type": "number"
+        },
+        "respect": {
+          "type": "number"
+        },
+        "completedMissions": {
+          "type": "number"
+        },
+        "cashierJobsCompleted": {
+          "type": "number"
+        },
+        "selectedRole": {
+          "type": "string",
+          "enum": [
+            "erdem",
+            "lutfi",
+            "battal",
+            "alivaris",
+            "mustafa",
+            "muammer",
+            "polat",
+            "orhan",
+            "selim",
+            "muhterem"
+          ]
+        },
+        "selectedVehicle": {
+          "type": "string",
+          "enum": [
+            "tofas",
+            "ix35",
+            "motor",
+            "bisiklet",
+            "forklift",
+            "havalimani_araci",
+            "sedan",
+            "coupe",
+            "van",
+            "sport"
+          ]
+        },
+        "unlockedVehicles": {
+          "type": "array"
+        },
+        "selectedWeapon": {
+          "type": "string",
+          "enum": ["yumruk", "sopa", "tabanca", "pompali", "otomatik", "keskin"]
+        },
+        "unlockedWeapons": {
+          "type": "array"
+        },
+        "weaponAmmo": {
+          "type": "object"
+        },
+        "vehicleCustomizations": {
+          "type": "object"
+        },
+        "jobRanks": {
+          "type": "object"
+        },
+        "lastDistrict": {
+          "type": "string",
+          "enum": ["liman", "merkez", "sanayi", "tepe"]
+        },
+        "inventory": {
+          "type": "object"
+        },
+        "renderMode": {
+          "type": "string",
+          "enum": ["2d", "3d"]
+        },
+        "soundEnabled": {
+          "type": "boolean"
+        },
+        "touchSensitivity": {
+          "type": "number"
+        },
+        "cameraSensitivity": {
+          "type": "number"
+        },
+        "graphicsQuality": {
+          "type": "string",
+          "enum": ["yuksek", "orta"]
+        },
+        "weatherMode": {
+          "type": "string",
+          "enum": ["auto", "gunesli", "yagmurlu", "sisli"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "cash",
+        "respect",
+        "completedMissions",
+        "selectedRole",
+        "selectedVehicle",
+        "unlockedVehicles",
+        "soundEnabled",
+        "touchSensitivity",
+        "graphicsQuality",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "Liderlik Kaydı",
+      "description": "Oyuncular arası herkese açık itibar ve bakiye sıralaması kaydı (PII içermez).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "cash": {
+          "type": "number"
+        },
+        "respect": {
+          "type": "number"
+        },
+        "completedMissions": {
+          "type": "number"
+        },
+        "selectedRole": {
+          "type": "string",
+          "enum": [
+            "erdem",
+            "lutfi",
+            "battal",
+            "alivaris",
+            "mustafa",
+            "muammer",
+            "polat",
+            "orhan",
+            "selim",
+            "muhterem"
+          ]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "cash",
+        "respect",
+        "completedMissions",
+        "selectedRole",
+        "updatedAt"
+      ]
+    },
+    "GameRoom": {
+      "title": "Oyun Odası",
+      "description": "En fazla 10 oyunculu özel oda kodlu çevrimiçi çok oyunculu oyun odası.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "roomCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "district": {
+          "type": "string",
+          "enum": ["liman", "merkez", "sanayi", "tepe"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "in_progress", "closed"]
+        },
+        "maxPlayers": {
+          "type": "number"
+        },
+        "memberCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "roomId",
+        "name",
+        "roomCode",
+        "hostUid",
+        "district",
+        "status",
+        "maxPlayers",
+        "memberCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomMember": {
+      "title": "Oda Üyesi",
+      "description": "10 kişilik odadaki bir oyuncunun karakterini, animasyonunu, aracını ve anlık harita konumunu tutar.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "erdem",
+            "lutfi",
+            "battal",
+            "alivaris",
+            "mustafa",
+            "muammer",
+            "polat",
+            "orhan",
+            "selim",
+            "muhterem"
+          ]
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "angle": {
+          "type": "number"
+        },
+        "inVehicle": {
+          "type": "boolean"
+        },
+        "vehicleType": {
+          "type": "string",
+          "enum": [
+            "none",
+            "tofas",
+            "ix35",
+            "motor",
+            "bisiklet",
+            "forklift",
+            "havalimani_araci",
+            "sedan",
+            "coupe",
+            "van",
+            "sport",
+            "police",
+            "plane_prop",
+            "plane_jet",
+            "plane_crop",
+            "plane_stunt",
+            "plane_cargo",
+            "plane_airliner",
+            "plane_fighter",
+            "plane_seaplane",
+            "plane_twin",
+            "plane_glider",
+            "plane_bush",
+            "plane_vintage",
+            "plane_rescue",
+            "plane_fire",
+            "plane_vip"
+          ]
+        },
+        "animState": {
+          "type": "string",
+          "enum": ["idle", "walk", "run", "jump", "drive", "work", "attack", "sit"]
+        },
+        "activeTaskTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "earningsInRoom": {
+          "type": "number"
+        },
+        "isReady": {
+          "type": "boolean"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "role",
+        "x",
+        "y",
+        "angle",
+        "inVehicle",
+        "vehicleType",
+        "activeTaskTitle",
+        "earningsInRoom",
+        "isReady",
+        "joinedAt",
+        "lastActiveAt"
+      ]
+    },
+    "RoomEvent": {
+      "title": "Oda Olayı",
+      "description": "Oda içindeki görev tamamlama ve katılım bildirimlerini tutar.",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "message": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "reward": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "eventId",
+        "roomId",
+        "authorUid",
+        "authorName",
+        "message",
+        "reward",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/players/{uid}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Oyuncunun kalıcı profili, nakit bakiyesi, envanteri, meslek ilerlemesi ve araç özelleştirme verileri."
+    },
+    "/leaderboard/{uid}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Şehir sıralaması için PII içermeyen herkese açık oyuncu puanları."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/GameRoom" },
+      "description": "En fazla 10 kişilik özel kodlu çevrimiçi çok oyunculu oyun odaları."
+    },
+    "/rooms/{roomId}/members/{uid}": {
+      "schema": { "$ref": "#/entities/RoomMember" },
+      "description": "Odadaki oyuncuların karakter, animasyon ve anlık konum senkronizasyonu."
+    },
+    "/rooms/{roomId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/RoomEvent" },
+      "description": "Oda içindeki görev ve şehir olay kayıtları."
+    }
+  }
+}

@@ -1,0 +1,1612 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import {
+  CITY_BUILDINGS,
+  CITY_LOCATIONS,
+  ROAD_LINES_X,
+  ROAD_LINES_Y,
+  ROAD_WIDTH,
+  WORLD_COLLIDERS,
+  WORLD_SIZE,
+} from './cityWorld';
+import {
+  AIRPORT_APRON,
+  AIRPORT_RUNWAY,
+  AIRPORT_RUNWAY_CROSS,
+  BAY_BOUNDS,
+  DIRT_ROAD_POINTS,
+  getTerrainHeight,
+  getTerrainSurface,
+} from './terrain';
+import { getRoleById } from '../data/gameCatalog';
+import {
+  AnimalRig,
+  CharacterRig,
+  VehicleRig,
+  addArchitecturalLandmarkDetails,
+  createAircraftRig,
+  createDetailedVehicleRig,
+  createFarmAnimalRig,
+  createHumanRig,
+  createNameplateSprite,
+  createSignTexture,
+  setCharacterWeaponVisual,
+} from './threeModels';
+import type {
+  FarmAnimal,
+  GraphicsQuality,
+  InteriorDefinition,
+  InteriorNpc,
+  MissionStep,
+  NpcPedestrian,
+  ProjectileTracer,
+  RoomMember,
+  WeaponId,
+  WeatherMode,
+  WorkplaceNpc,
+  WorldParticle,
+  WorldVehicle,
+} from '../types/game';
+
+export interface ThreeWorldSyncState {
+  player: {
+    x: number;
+    y: number;
+    z: number;
+    angle: number;
+    inVehicle: boolean;
+    roleId: string;
+    name: string;
+    walkPhase: number;
+    attackTimer: number;
+    hitTimer: number;
+    speed: number;
+    isBraking: boolean;
+    isJumping?: boolean;
+    selectedWeapon?: WeaponId;
+    muzzleFlashTimer?: number;
+  };
+  cameraYaw: number;
+  cameraPitch: number;
+  cameraShake: number;
+  timeOfDay: number; // 0..24
+  weather: Exclude<WeatherMode, 'auto'>;
+  vehicles: WorldVehicle[];
+  pedestrians: NpcPedestrian[];
+  workplaceNpcs?: WorkplaceNpc[];
+  farmAnimals?: FarmAnimal[];
+  tracers?: ProjectileTracer[];
+  particles?: WorldParticle[];
+  remoteMembers: Array<
+    RoomMember & {
+      renderX: number;
+      renderY: number;
+      renderZ?: number;
+    }
+  >;
+  activeMissionStep: MissionStep | null;
+  nearDoorId: string | null;
+  activeInterior: InteriorDefinition | null;
+  interiorPlayer: {
+    x: number;
+    y: number;
+    angle: number;
+    walkPhase: number;
+  };
+  interiorNpcs: InteriorNpc[];
+  quality: GraphicsQuality;
+  timeSec: number;
+}
+
+const _camTarget = new THREE.Vector3();
+const _lookTarget = new THREE.Vector3();
+const _skyColor = new THREE.Color();
+const _daySky = new THREE.Color(0x5fa2dd);
+const _goldenSky = new THREE.Color(0xdc8c52);
+const _sunsetSky = new THREE.Color(0xb8523d);
+const _nightSky = new THREE.Color(0x0b121e);
+const _rainSky = new THREE.Color(0x283546);
+const _tempVec = new THREE.Vector3();
+const _tempVec2 = new THREE.Vector3();
+const _upVec = new THREE.Vector3(0, 1, 0);
+const _quat = new THREE.Quaternion();
+
+function createRunwayTexture(northLabel: string, southLabel: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#141821';
+    ctx.fillRect(0, 0, 512, 1024);
+
+    // Subtle weathered asphalt strips
+    ctx.fillStyle = 'rgba(255,255,255,0.03)';
+    ctx.fillRect(28, 0, 456, 1024);
+
+    // Edge solid white lines
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(18, 0, 10, 1024);
+    ctx.fillRect(484, 0, 10, 1024);
+
+    // Piano keys thresholds (top & bottom)
+    for (let x = 44; x < 468; x += 36) {
+      ctx.fillRect(x, 22, 18, 64);
+      ctx.fillRect(x, 938, 18, 64);
+    }
+
+    // Touchdown tire skid marks
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.fillRect(160, 120, 46, 150);
+    ctx.fillRect(306, 120, 46, 150);
+    ctx.fillRect(160, 754, 46, 150);
+    ctx.fillRect(306, 754, 46, 150);
+
+    // Center dashed line
+    ctx.fillStyle = '#F8FAFC';
+    for (let y = 185; y < 840; y += 64) {
+      ctx.fillRect(249, y, 14, 34);
+    }
+
+    // Runway designation numbers
+    ctx.font = '800 62px "Barlow Condensed", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fillText(southLabel, 256, 130);
+    ctx.save();
+    ctx.translate(256, 894);
+    ctx.rotate(Math.PI);
+    ctx.fillText(northLabel, 0, 0);
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function detectSoftwareGl(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
+  try {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    if (!ext) return false;
+    const rendererStr = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
+    return /swiftshader|llvmpipe|softpipe|angle.*swiftshader/i.test(rendererStr);
+  } catch {
+    return false;
+  }
+}
+
+export class ThreeWorldController {
+  private container: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private hemiLight: THREE.HemisphereLight;
+  private keyLight: THREE.DirectionalLight;
+  private cityGroup: THREE.Group;
+  private interiorGroup: THREE.Group;
+  private dynamicGroup: THREE.Group;
+  private missionBeacon: THREE.Group;
+  private waterMesh!: THREE.Mesh;
+  private lampBulbsMat!: THREE.MeshBasicMaterial;
+  private runwayEdgeMat!: THREE.MeshBasicMaterial;
+  private radarDishes: THREE.Object3D[] = [];
+  private windsockPivot?: THREE.Group;
+  private cloudGroup!: THREE.Group;
+  private rainPoints!: THREE.Points;
+  private tracerPool: THREE.Mesh[] = [];
+  private particlePool: THREE.Mesh[] = [];
+
+  private playerRig: CharacterRig;
+  private playerRoleId = '';
+  private interiorPlayerRig: CharacterRig;
+  private interiorRoleId = '';
+
+  private vehicleRigs: Map<string, { rig: VehicleRig; color: string; type: string }> = new Map();
+  private pedRigs: Map<string, CharacterRig> = new Map();
+  private workplaceNpcRigs: Map<string, { rig: CharacterRig; tag: THREE.Sprite }> = new Map();
+  private animalRigs: Map<string, AnimalRig> = new Map();
+  private remoteRigs: Map<
+    string,
+    {
+      rig: CharacterRig;
+      labelSprite: THREE.Sprite;
+      displayName: string;
+      role: string;
+    }
+  > = new Map();
+  private interiorNpcRigs: Map<string, CharacterRig> = new Map();
+
+  private loadedInteriorId: string | null = null;
+  private isSoftwareGl = false;
+  private disposed = false;
+  private rafId = 0;
+  private timerId = 0;
+  private lastState: ThreeWorldSyncState | null = null;
+  private envRT: THREE.WebGLRenderTarget;
+  private fogExp: THREE.FogExp2;
+
+  constructor(container: HTMLElement, quality: GraphicsQuality, initialRoleId = 'erdem') {
+    this.container = container;
+    const width = Math.max(1, container.clientWidth);
+    const height = Math.max(1, container.clientHeight);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    const gl = this.renderer.getContext();
+    this.isSoftwareGl = detectSoftwareGl(gl);
+
+    const maxDpr = this.isSoftwareGl ? 1 : quality === 'yuksek' ? 2 : 1.35;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    this.renderer.setSize(width, height);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && quality === 'yuksek';
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.fogExp = new THREE.FogExp2(0x1e2c42, 0.00036);
+    this.scene.background = new THREE.Color(0x1e2c42);
+    this.scene.fog = this.fogExp;
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.envRT.texture;
+    pmrem.dispose();
+
+    this.camera = new THREE.PerspectiveCamera(56, width / height, 2, 5200);
+    this.camera.position.set(1120, 90, 1220);
+
+    this.hemiLight = new THREE.HemisphereLight(0x9ac5f4, 0x262d38, 0.92);
+    this.scene.add(this.hemiLight);
+
+    this.keyLight = new THREE.DirectionalLight(0xfff1d6, 2.2);
+    this.keyLight.position.set(1400, 480, 1300);
+    if (this.renderer.shadowMap.enabled) {
+      this.keyLight.castShadow = true;
+      this.keyLight.shadow.mapSize.set(1024, 1024);
+      const d = 540;
+      this.keyLight.shadow.camera.left = -d;
+      this.keyLight.shadow.camera.right = d;
+      this.keyLight.shadow.camera.top = d;
+      this.keyLight.shadow.camera.bottom = -d;
+      this.keyLight.shadow.camera.near = 20;
+      this.keyLight.shadow.camera.far = 1650;
+      this.keyLight.shadow.bias = -0.0008;
+    }
+    this.scene.add(this.keyLight);
+    this.scene.add(this.keyLight.target);
+
+    this.cityGroup = new THREE.Group();
+    this.interiorGroup = new THREE.Group();
+    this.interiorGroup.visible = false;
+    this.dynamicGroup = new THREE.Group();
+    this.missionBeacon = new THREE.Group();
+
+    this.scene.add(this.cityGroup, this.interiorGroup, this.dynamicGroup, this.missionBeacon);
+
+    this.buildTerrainAndRoads();
+    this.buildCityBuildingsAndProps();
+    this.buildCollidableTreesRocksAndProps();
+    this.buildWeatherParticles();
+    this.buildSkyCloudsAndFxPools();
+    this.buildMissionBeacon();
+
+    const roleDef = getRoleById(initialRoleId);
+    this.playerRoleId = roleDef.id;
+    this.interiorRoleId = roleDef.id;
+    this.playerRig = createHumanRig(roleDef.appearance);
+    this.dynamicGroup.add(this.playerRig.group);
+
+    this.interiorPlayerRig = createHumanRig(roleDef.appearance);
+    this.interiorGroup.add(this.interiorPlayerRig.group);
+
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    window.addEventListener('resize', this.handleResize);
+
+    this.scheduleNextTick();
+  }
+
+  private handleContextLost = (e: Event) => {
+    e.preventDefault();
+  };
+
+  public handleResize = () => {
+    if (this.disposed) return;
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+  };
+
+  private buildTerrainAndRoads() {
+    const segs = 104;
+    const terrainGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, segs, segs);
+    terrainGeo.rotateX(-Math.PI * 0.5);
+    const pos = terrainGeo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const c = new THREE.Color();
+
+    for (let i = 0; i < pos.count; i++) {
+      const wx = pos.getX(i) + WORLD_SIZE * 0.5;
+      const wz = pos.getZ(i) + WORLD_SIZE * 0.5;
+      const h = getTerrainHeight(wx, wz);
+      pos.setY(i, h);
+
+      const surface = getTerrainSurface(wx, wz);
+      if (wx >= 100 && wx <= 4150 && wz >= 120 && wz <= 2050) {
+        c.setHex(0x1b2431);
+      } else if (surface === 'dirt') {
+        c.setHex(0x826344);
+      } else if (surface === 'water') {
+        c.setHex(0x0b253a);
+      } else if (h > 142) {
+        c.setHex(0x94a3b8);
+      } else if (h > 64) {
+        c.setHex(0x475569);
+      } else {
+        c.setHex(0x274e31);
+      }
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+
+    terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    terrainGeo.computeVertexNormals();
+
+    const terrainMesh = new THREE.Mesh(
+      terrainGeo,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.04 })
+    );
+    terrainMesh.position.set(WORLD_SIZE * 0.5, 0, WORLD_SIZE * 0.5);
+    terrainMesh.receiveShadow = true;
+    this.cityGroup.add(terrainMesh);
+
+    // Bay Water + Bridge
+    this.waterMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(BAY_BOUNDS.xMax, BAY_BOUNDS.yMax - BAY_BOUNDS.yMin),
+      new THREE.MeshStandardMaterial({
+        color: 0x0b3b5b,
+        roughness: 0.14,
+        metalness: 0.55,
+      })
+    );
+    this.waterMesh.rotation.x = -Math.PI * 0.5;
+    this.waterMesh.position.set(
+      BAY_BOUNDS.xMax * 0.5,
+      -0.8,
+      (BAY_BOUNDS.yMin + BAY_BOUNDS.yMax) * 0.5
+    );
+    this.cityGroup.add(this.waterMesh);
+
+    const bridgeLen = 620;
+    const bridgeDeck = new THREE.Mesh(
+      new THREE.BoxGeometry(BAY_BOUNDS.bridgeHalfW * 2, 4, bridgeLen),
+      new THREE.MeshStandardMaterial({ color: 0x252d3d, roughness: 0.75 })
+    );
+    bridgeDeck.position.set(BAY_BOUNDS.bridgeX, 1.5, 2290);
+    bridgeDeck.receiveShadow = true;
+    this.cityGroup.add(bridgeDeck);
+
+    const railGeo = new THREE.BoxGeometry(3, 6, bridgeLen);
+    const railMat = new THREE.MeshStandardMaterial({ color: 0xe5a93c, metalness: 0.5 });
+    const rL = new THREE.Mesh(railGeo, railMat);
+    rL.position.set(BAY_BOUNDS.bridgeX - BAY_BOUNDS.bridgeHalfW + 2, 5, 2290);
+    const rR = new THREE.Mesh(railGeo, railMat);
+    rR.position.set(BAY_BOUNDS.bridgeX + BAY_BOUNDS.bridgeHalfW - 2, 5, 2290);
+    this.cityGroup.add(rL, rR);
+
+    // Şehir Parkı Green Lawn Patch
+    const parkLawn = new THREE.Mesh(
+      new THREE.PlaneGeometry(240, 260),
+      new THREE.MeshStandardMaterial({ color: 0x2b5a34, roughness: 0.92 })
+    );
+    parkLawn.rotation.x = -Math.PI * 0.5;
+    parkLawn.position.set(1485, 0.5, 1300);
+    this.cityGroup.add(parkLawn);
+
+    // Redesigned San Andreas-Style International Airport Complex (Apron, Dual Runways, Taxiways, Edge Lights, Windsock)
+    const apron = new THREE.Mesh(
+      new THREE.PlaneGeometry(AIRPORT_APRON.w, AIRPORT_APRON.h),
+      new THREE.MeshStandardMaterial({ color: 0x202938, roughness: 0.86 })
+    );
+    apron.rotation.x = -Math.PI * 0.5;
+    apron.position.set(
+      AIRPORT_APRON.x + AIRPORT_APRON.w * 0.5,
+      0.26,
+      AIRPORT_APRON.y + AIRPORT_APRON.h * 0.5
+    );
+    apron.receiveShadow = true;
+    this.cityGroup.add(apron);
+
+    // East Apron Pad for bush/crop/seaplanes
+    const eastApron = new THREE.Mesh(
+      new THREE.PlaneGeometry(520, 680),
+      new THREE.MeshStandardMaterial({ color: 0x202938, roughness: 0.86 })
+    );
+    eastApron.rotation.x = -Math.PI * 0.5;
+    eastApron.position.set(3620, 0.25, 1185);
+    this.cityGroup.add(eastApron);
+
+    // Main Runway 18 / 36 with Procedural Markings Texture
+    const mainRunwayTex = createRunwayTexture('18', '36');
+    const runwayMain = new THREE.Mesh(
+      new THREE.PlaneGeometry(AIRPORT_RUNWAY.w, AIRPORT_RUNWAY.h),
+      new THREE.MeshStandardMaterial({ map: mainRunwayTex, roughness: 0.76 })
+    );
+    runwayMain.rotation.x = -Math.PI * 0.5;
+    runwayMain.position.set(AIRPORT_RUNWAY.x, 0.42, AIRPORT_RUNWAY.y + AIRPORT_RUNWAY.h * 0.5);
+    runwayMain.receiveShadow = true;
+    this.cityGroup.add(runwayMain);
+
+    // Crosswind Runway 09 / 27
+    const crossRunwayTex = createRunwayTexture('09', '27');
+    const runwayCross = new THREE.Mesh(
+      new THREE.PlaneGeometry(AIRPORT_RUNWAY_CROSS.h, AIRPORT_RUNWAY_CROSS.w),
+      new THREE.MeshStandardMaterial({ map: crossRunwayTex, roughness: 0.76 })
+    );
+    runwayCross.rotation.x = -Math.PI * 0.5;
+    runwayCross.rotation.z = Math.PI * 0.5;
+    runwayCross.position.set(
+      AIRPORT_RUNWAY_CROSS.x + AIRPORT_RUNWAY_CROSS.w * 0.5,
+      0.38,
+      AIRPORT_RUNWAY_CROSS.y + AIRPORT_RUNWAY_CROSS.h * 0.5
+    );
+    runwayCross.receiveShadow = true;
+    this.cityGroup.add(runwayCross);
+
+    // Yellow Taxiway Guide Lines connecting Apron & Hangars to Main Runway
+    const taxiLineMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    for (const ty of [520, 860, 1175, 1505, 1840]) {
+      const tLine = new THREE.Mesh(new THREE.PlaneGeometry(280, 4.5), taxiLineMat);
+      tLine.rotation.x = -Math.PI * 0.5;
+      tLine.position.set(2890, 0.48, ty);
+      this.cityGroup.add(tLine);
+    }
+
+    // Town-to-Airport Access Roadways
+    for (const cy of [1220, 1715]) {
+      const conn = new THREE.Mesh(
+        new THREE.PlaneGeometry(210, 128),
+        new THREE.MeshStandardMaterial({ color: 0x151c27, roughness: 0.82 })
+      );
+      conn.rotation.x = -Math.PI * 0.5;
+      conn.position.set(2405, 0.34, cy);
+      this.cityGroup.add(conn);
+    }
+
+    // Runway Edge Lights (Instanced)
+    const edgeCoords: Array<[number, number]> = [];
+    for (let y = AIRPORT_RUNWAY.y + 40; y <= AIRPORT_RUNWAY.y + AIRPORT_RUNWAY.h - 40; y += 110) {
+      edgeCoords.push([AIRPORT_RUNWAY.x - AIRPORT_RUNWAY.w * 0.5 + 4, y]);
+      edgeCoords.push([AIRPORT_RUNWAY.x + AIRPORT_RUNWAY.w * 0.5 - 4, y]);
+    }
+    this.runwayEdgeMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    const rLightGeo = new THREE.SphereGeometry(2.6, 6, 6);
+    const rLights = new THREE.InstancedMesh(rLightGeo, this.runwayEdgeMat, edgeCoords.length);
+    const lDummy = new THREE.Object3D();
+    edgeCoords.forEach(([lx, lz], i) => {
+      lDummy.position.set(lx, 2.2, lz);
+      lDummy.updateMatrix();
+      rLights.setMatrixAt(i, lDummy.matrix);
+    });
+    this.cityGroup.add(rLights);
+
+    // Animated Airport Windsock near Control Tower
+    const wsPole = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.0, 1.4, 48, 8),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0 })
+    );
+    wsPole.position.set(2675, 24, 1145);
+    this.windsockPivot = new THREE.Group();
+    this.windsockPivot.position.set(2675, 47, 1145);
+    const sockCone = new THREE.Mesh(
+      new THREE.ConeGeometry(3.5, 16, 8),
+      new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.7 })
+    );
+    sockCone.rotation.z = -Math.PI * 0.5;
+    sockCone.position.x = 8;
+    this.windsockPivot.add(sockCone);
+    this.cityGroup.add(wsPole, this.windsockPivot);
+
+    // City Roads & Sidewalks
+    const swMat = new THREE.MeshStandardMaterial({ color: 0x2a3342, roughness: 0.85 });
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0x10141c, roughness: 0.72 });
+    const swW = ROAD_WIDTH + 42;
+
+    for (const ly of ROAD_LINES_Y) {
+      const sw = new THREE.Mesh(new THREE.PlaneGeometry(2340, swW), swMat);
+      sw.rotation.x = -Math.PI * 0.5;
+      sw.position.set(1250, 0.3, ly);
+      const rd = new THREE.Mesh(new THREE.PlaneGeometry(2340, ROAD_WIDTH), roadMat);
+      rd.rotation.x = -Math.PI * 0.5;
+      rd.position.set(1250, 0.45, ly);
+      rd.receiveShadow = true;
+      this.cityGroup.add(sw, rd);
+    }
+    for (const lx of ROAD_LINES_X) {
+      const sw = new THREE.Mesh(new THREE.PlaneGeometry(swW, 1980), swMat);
+      sw.rotation.x = -Math.PI * 0.5;
+      sw.position.set(lx, 0.32, 1070);
+      const rd = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH, 1980), roadMat);
+      rd.rotation.x = -Math.PI * 0.5;
+      rd.position.set(lx, 0.48, 1070);
+      rd.receiveShadow = true;
+      this.cityGroup.add(sw, rd);
+    }
+
+    const dashGeo = new THREE.PlaneGeometry(24, 4);
+    dashGeo.rotateX(-Math.PI * 0.5);
+    const dashMat = new THREE.MeshBasicMaterial({ color: 0xe5a93c });
+    const dashTransforms: Array<[number, number, number]> = [];
+    for (const ly of ROAD_LINES_Y) {
+      for (let x = 160; x < 2360; x += 64) {
+        dashTransforms.push([x, ly, 0]);
+      }
+    }
+    for (const lx of ROAD_LINES_X) {
+      for (let y = 160; y < 2000; y += 64) {
+        dashTransforms.push([lx, y, Math.PI * 0.5]);
+      }
+    }
+    const dashes = new THREE.InstancedMesh(dashGeo, dashMat, dashTransforms.length);
+    const dummy = new THREE.Object3D();
+    dashTransforms.forEach(([x, z, rot], idx) => {
+      dummy.position.set(x, 0.65, z);
+      dummy.rotation.set(0, rot, 0);
+      dummy.updateMatrix();
+      dashes.setMatrixAt(idx, dummy.matrix);
+    });
+    this.cityGroup.add(dashes);
+
+    // Rural & Mountain Dirt Road Ribbons
+    const trailMat = new THREE.MeshStandardMaterial({ color: 0x715438, roughness: 0.94 });
+    for (let i = 0; i < DIRT_ROAD_POINTS.length - 1; i++) {
+      const [ax, az] = DIRT_ROAD_POINTS[i];
+      const [bx, bz] = DIRT_ROAD_POINTS[i + 1];
+      const len = Math.hypot(bx - ax, bz - az);
+      const midX = (ax + bx) * 0.5;
+      const midZ = (az + bz) * 0.5;
+      const midY = getTerrainHeight(midX, midZ) + 0.6;
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(len, 1.4, 58), trailMat);
+      seg.position.set(midX, midY, midZ);
+      seg.rotation.y = -Math.atan2(bz - az, bx - ax);
+      this.cityGroup.add(seg);
+    }
+
+    // Fenced Livestock & Farm Paddocks
+    const fenceMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
+    for (const [fx, fz, fw, fd] of [
+      [1640, 2970, 210, 110],
+      [2560, 2990, 280, 150],
+    ]) {
+      const fh = getTerrainHeight(fx, fz);
+      const rail1 = new THREE.Mesh(new THREE.BoxGeometry(fw, 3, 3), fenceMat);
+      rail1.position.set(fx, fh + 5, fz + fd * 0.5);
+      const rail2 = new THREE.Mesh(new THREE.BoxGeometry(3, 3, fd), fenceMat);
+      rail2.position.set(fx - fw * 0.5, fh + 5, fz);
+      const rail3 = new THREE.Mesh(new THREE.BoxGeometry(3, 3, fd), fenceMat);
+      rail3.position.set(fx + fw * 0.5, fh + 5, fz);
+      this.cityGroup.add(rail1, rail2, rail3);
+    }
+  }
+
+  private buildCityBuildingsAndProps() {
+    for (const b of CITY_BUILDINGS) {
+      const baseH = getTerrainHeight(b.x + b.w * 0.5, b.y + b.h * 0.5);
+      const bGroup = new THREE.Group();
+      bGroup.position.set(b.x + b.w * 0.5, baseH, b.y + b.h * 0.5);
+
+      const wallMat = new THREE.MeshStandardMaterial({ color: b.wallColor, roughness: 0.72 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.height, b.h), wallMat);
+      body.position.y = b.height * 0.5;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      bGroup.add(body);
+
+      const roof = new THREE.Mesh(
+        new THREE.BoxGeometry(b.w + 4, 3.5, b.h + 4),
+        new THREE.MeshStandardMaterial({ color: b.roofColor, roughness: 0.65 })
+      );
+      roof.position.y = b.height + 1.5;
+      bGroup.add(roof);
+
+      // Architectural windows grid on front/side faces for realistic urban look
+      if (b.windowGlow && b.brandKind !== 'hangar') {
+        const winMat = new THREE.MeshStandardMaterial({
+          color: b.windowGlow,
+          emissive: b.windowGlow,
+          emissiveIntensity: 0.35,
+          roughness: 0.2,
+        });
+        const rows = Math.max(1, Math.min(3, Math.floor((b.height - 20) / 28)));
+        for (let r = 0; r < rows; r++) {
+          const wy = 22 + r * 26;
+          for (const wx of [-b.w * 0.28, 0, b.w * 0.28]) {
+            const win = new THREE.Mesh(new THREE.BoxGeometry(16, 12, 1.2), winMat);
+            win.position.set(wx, wy, b.h * 0.5 + 0.5);
+            bGroup.add(win);
+          }
+        }
+      }
+
+      addArchitecturalLandmarkDetails(bGroup, b);
+      bGroup.traverse((child) => {
+        if (child.userData?.isRadarDish) {
+          this.radarDishes.push(child);
+        }
+      });
+
+      if (b.label) {
+        const bgHex =
+          b.brandKind === 'a101'
+            ? '#0284C7'
+            : b.brandKind === 'bim'
+              ? '#B91C1C'
+              : b.brandKind === 'hospital'
+                ? '#F8FAFC'
+                : b.brandKind === 'mosque'
+                  ? '#065F46'
+                  : b.brandKind === 'gas'
+                    ? '#0F766E'
+                    : b.brandKind === 'poultry'
+                      ? '#991B1B'
+                      : b.brandKind === 'gunshop'
+                        ? '#78350F'
+                        : '#0F172A';
+        const fgHex = b.brandKind === 'hospital' ? '#B91C1C' : '#FFFFFF';
+        const accentHex =
+          b.brandKind === 'a101'
+            ? '#38BDF8'
+            : b.brandKind === 'bim'
+              ? '#1D4ED8'
+              : b.brandKind === 'hospital'
+                ? '#DC2626'
+                : '#E5A93C';
+        const signTex = createSignTexture(b.label, bgHex, fgHex, accentHex);
+        const signMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(Math.min(b.w * 0.9, 172), 28),
+          new THREE.MeshBasicMaterial({ map: signTex })
+        );
+        signMesh.position.set(0, Math.min(b.height - 12, 48), b.h * 0.5 + 1.4);
+        bGroup.add(signMesh);
+      }
+
+      if (b.hasHelipad) {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(22, 28, 24),
+          new THREE.MeshBasicMaterial({ color: 0xe5a93c, side: THREE.DoubleSide })
+        );
+        ring.rotation.x = -Math.PI * 0.5;
+        ring.position.y = b.height + 3.6;
+        bGroup.add(ring);
+      }
+
+      if (b.enterableId && b.doorX !== undefined && b.doorY !== undefined) {
+        const doorPanel = new THREE.Mesh(
+          new THREE.BoxGeometry(28, 24, 3),
+          new THREE.MeshStandardMaterial({
+            color: 0x0f172a,
+            emissive: b.brandKind === 'bim' ? 0xef4444 : b.brandKind === 'gunshop' ? 0xf59e0b : 0x38bdf8,
+            emissiveIntensity: 0.45,
+          })
+        );
+        doorPanel.position.set(b.doorX - (b.x + b.w * 0.5), 12, b.h * 0.5 + 0.9);
+        bGroup.add(doorPanel);
+
+        const doorPad = new THREE.Mesh(
+          new THREE.RingGeometry(12, 18, 20),
+          new THREE.MeshBasicMaterial({ color: 0x34d399, side: THREE.DoubleSide })
+        );
+        doorPad.rotation.x = -Math.PI * 0.5;
+        doorPad.position.set(b.doorX, baseH + 0.8, b.doorY);
+        this.cityGroup.add(doorPad);
+      }
+
+      this.cityGroup.add(bGroup);
+    }
+
+    for (const loc of CITY_LOCATIONS) {
+      const elev = getTerrainHeight(loc.x, loc.y);
+      const pad = new THREE.Mesh(
+        new THREE.RingGeometry(loc.radius * 0.55, loc.radius * 0.72, 24),
+        new THREE.MeshBasicMaterial({
+          color: loc.kind === 'hospital' ? 0xef4444 : 0xe5a93c,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.72,
+        })
+      );
+      pad.rotation.x = -Math.PI * 0.5;
+      pad.position.set(loc.x, elev + 0.9, loc.y);
+      this.cityGroup.add(pad);
+    }
+  }
+
+  private buildCollidableTreesRocksAndProps() {
+    const trees = WORLD_COLLIDERS.filter((c) => c.kind === 'tree');
+    const rocks = WORLD_COLLIDERS.filter((c) => c.kind === 'rock');
+    const stalls = WORLD_COLLIDERS.filter((c) => c.kind === 'stall');
+
+    const dummy = new THREE.Object3D();
+
+    if (trees.length > 0) {
+      const trunkGeo = new THREE.CylinderGeometry(2.3, 3.4, 20, 7);
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x452a19, roughness: 0.9 });
+      const canopyGeo = new THREE.ConeGeometry(13.5, 30, 8);
+      const canopyMat = new THREE.MeshStandardMaterial({ color: 0x1b4332, roughness: 0.85 });
+
+      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, trees.length);
+      const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, trees.length);
+      trunks.castShadow = true;
+      canopies.castShadow = true;
+
+      trees.forEach((t, i) => {
+        const th = getTerrainHeight(t.x, t.y);
+        dummy.position.set(t.x, th + 10 * t.scale, t.y);
+        dummy.scale.set(t.scale, t.scale, t.scale);
+        dummy.rotation.set(0, t.variant * 1.1, 0);
+        dummy.updateMatrix();
+        trunks.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(t.x, th + 26 * t.scale, t.y);
+        dummy.updateMatrix();
+        canopies.setMatrixAt(i, dummy.matrix);
+      });
+      this.cityGroup.add(trunks, canopies);
+    }
+
+    if (rocks.length > 0) {
+      const rockGeo = new THREE.DodecahedronGeometry(16, 0);
+      const rockMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.92 });
+      const rockMesh = new THREE.InstancedMesh(rockGeo, rockMat, rocks.length);
+      rockMesh.castShadow = true;
+      rocks.forEach((r, i) => {
+        const rh = getTerrainHeight(r.x, r.y);
+        dummy.position.set(r.x, rh + 8 * r.scale, r.y);
+        dummy.scale.set(r.scale * 1.25, r.scale * 0.85, r.scale);
+        dummy.rotation.set(r.variant * 0.4, r.variant * 1.4, 0);
+        dummy.updateMatrix();
+        rockMesh.setMatrixAt(i, dummy.matrix);
+      });
+      this.cityGroup.add(rockMesh);
+    }
+
+    for (const s of stalls) {
+      const sh = getTerrainHeight(s.x, s.y);
+      const stallGroup = new THREE.Group();
+      stallGroup.position.set(s.x, sh, s.y);
+      const table = new THREE.Mesh(
+        new THREE.BoxGeometry(30, 10, 18),
+        new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.8 })
+      );
+      table.position.y = 5;
+      const canopy = new THREE.Mesh(
+        new THREE.BoxGeometry(34, 3, 22),
+        new THREE.MeshStandardMaterial({
+          color: s.variant % 2 === 0 ? 0xdc2626 : 0xf59e0b,
+          roughness: 0.7,
+        })
+      );
+      canopy.position.y = 22;
+      stallGroup.add(table, canopy);
+      this.cityGroup.add(stallGroup);
+    }
+
+    // Streetlights along urban grid
+    const poleCoords: Array<[number, number]> = [];
+    for (const lx of ROAD_LINES_X) {
+      for (const ly of ROAD_LINES_Y) {
+        poleCoords.push([lx - ROAD_WIDTH * 0.56, ly + ROAD_WIDTH * 0.56]);
+      }
+    }
+    const poleGeo = new THREE.CylinderGeometry(1.1, 1.5, 34, 6);
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65 });
+    const bulbGeo = new THREE.SphereGeometry(2.6, 8, 6);
+    this.lampBulbsMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
+
+    const poles = new THREE.InstancedMesh(poleGeo, poleMat, poleCoords.length);
+    const bulbs = new THREE.InstancedMesh(bulbGeo, this.lampBulbsMat, poleCoords.length);
+    poleCoords.forEach(([px, pz], idx) => {
+      dummy.scale.set(1, 1, 1);
+      dummy.rotation.set(0, 0, 0);
+      dummy.position.set(px, 17, pz);
+      dummy.updateMatrix();
+      poles.setMatrixAt(idx, dummy.matrix);
+      dummy.position.set(px, 34.5, pz);
+      dummy.updateMatrix();
+      bulbs.setMatrixAt(idx, dummy.matrix);
+    });
+    this.cityGroup.add(poles, bulbs);
+  }
+
+  private buildWeatherParticles() {
+    const count = this.isSoftwareGl ? 180 : 450;
+    const geo = new THREE.BufferGeometry();
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = (Math.random() - 0.5) * 420;
+      positions[i * 3 + 1] = Math.random() * 220;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 420;
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0x93c5fd,
+      size: 2.2,
+      transparent: true,
+      opacity: 0.65,
+    });
+    this.rainPoints = new THREE.Points(geo, mat);
+    this.rainPoints.visible = false;
+    this.scene.add(this.rainPoints);
+  }
+
+  private buildSkyCloudsAndFxPools() {
+    this.cloudGroup = new THREE.Group();
+    const cloudMat = new THREE.MeshBasicMaterial({
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0.34,
+    });
+    const puffGeo = new THREE.DodecahedronGeometry(36, 0);
+    for (let i = 0; i < 18; i++) {
+      const c = new THREE.Group();
+      const cx = ((i * 689 + 210) % 4400) + 200;
+      const cz = ((i * 541 + 330) % 4200) + 200;
+      c.position.set(cx, 480 + (i % 4) * 35, cz);
+      const m1 = new THREE.Mesh(puffGeo, cloudMat);
+      m1.scale.set(2.2, 0.55, 1.35);
+      const m2 = new THREE.Mesh(puffGeo, cloudMat);
+      m2.position.set(34, -4, 10);
+      m2.scale.set(1.4, 0.45, 1.0);
+      c.add(m1, m2);
+      this.cloudGroup.add(c);
+    }
+    this.scene.add(this.cloudGroup);
+
+    const tracerGeo = new THREE.CylinderGeometry(0.42, 0.42, 1, 6);
+    for (let i = 0; i < 24; i++) {
+      const m = new THREE.Mesh(
+        tracerGeo,
+        new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.9 })
+      );
+      m.visible = false;
+      this.tracerPool.push(m);
+      this.dynamicGroup.add(m);
+    }
+
+    const partGeo = new THREE.DodecahedronGeometry(1.6, 0);
+    for (let i = 0; i < 48; i++) {
+      const m = new THREE.Mesh(
+        partGeo,
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.8 })
+      );
+      m.visible = false;
+      this.particlePool.push(m);
+      this.dynamicGroup.add(m);
+    }
+  }
+
+  private buildMissionBeacon() {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(24, 34, 24),
+      new THREE.MeshBasicMaterial({ color: 0xfbbf24, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI * 0.5;
+    ring.position.y = 1.2;
+
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(7, 14, 150, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.25,
+        side: THREE.DoubleSide,
+      })
+    );
+    beam.position.y = 75;
+    this.missionBeacon.add(ring, beam);
+    this.missionBeacon.visible = false;
+  }
+
+  private ensurePlayerRigRole(roleId: string) {
+    if (this.playerRoleId !== roleId) {
+      this.dynamicGroup.remove(this.playerRig.group);
+      const roleDef = getRoleById(roleId);
+      this.playerRig = createHumanRig(roleDef.appearance);
+      this.dynamicGroup.add(this.playerRig.group);
+      this.playerRoleId = roleId;
+    }
+    if (this.interiorRoleId !== roleId) {
+      this.interiorGroup.remove(this.interiorPlayerRig.group);
+      const roleDef = getRoleById(roleId);
+      this.interiorPlayerRig = createHumanRig(roleDef.appearance);
+      this.interiorGroup.add(this.interiorPlayerRig.group);
+      this.interiorRoleId = roleId;
+    }
+  }
+
+  private loadInterior3D(interior: InteriorDefinition) {
+    if (this.loadedInteriorId === interior.id) return;
+
+    while (this.interiorGroup.children.length > 0) {
+      this.interiorGroup.remove(this.interiorGroup.children[0]);
+    }
+    this.interiorNpcRigs.clear();
+    this.interiorGroup.add(this.interiorPlayerRig.group);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(interior.width, interior.height),
+      new THREE.MeshStandardMaterial({ color: interior.floorColor, roughness: 0.72 })
+    );
+    floor.rotation.x = -Math.PI * 0.5;
+    floor.position.set(interior.width * 0.5, 0, interior.height * 0.5);
+    floor.receiveShadow = true;
+    this.interiorGroup.add(floor);
+
+    const surround = new THREE.Mesh(
+      new THREE.PlaneGeometry(2400, 2400),
+      new THREE.MeshBasicMaterial({ color: 0x090d14 })
+    );
+    surround.rotation.x = -Math.PI * 0.5;
+    surround.position.set(interior.width * 0.5, -0.5, interior.height * 0.5);
+    this.interiorGroup.add(surround);
+
+    const wallMat = new THREE.MeshStandardMaterial({ color: interior.wallColor, roughness: 0.68 });
+    const wallH = 68;
+    const northWall = new THREE.Mesh(new THREE.BoxGeometry(interior.width + 16, wallH, 10), wallMat);
+    northWall.position.set(interior.width * 0.5, wallH * 0.5, -5);
+    const westWall = new THREE.Mesh(new THREE.BoxGeometry(10, wallH, interior.height), wallMat);
+    westWall.position.set(-5, wallH * 0.5, interior.height * 0.5);
+    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(10, wallH, interior.height), wallMat);
+    eastWall.position.set(interior.width + 5, wallH * 0.5, interior.height * 0.5);
+    this.interiorGroup.add(northWall, westWall, eastWall);
+
+    const signTex = createSignTexture(interior.name.toUpperCase(), '#0F172A', '#FFFFFF', interior.accentColor);
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(Math.min(interior.width * 0.7, 320), 46),
+      new THREE.MeshBasicMaterial({ map: signTex })
+    );
+    sign.position.set(interior.width * 0.5, 42, 1.5);
+    this.interiorGroup.add(sign);
+
+    const exitMat = new THREE.Mesh(
+      new THREE.PlaneGeometry(88, 28),
+      new THREE.MeshBasicMaterial({ color: 0xe5a93c })
+    );
+    exitMat.rotation.x = -Math.PI * 0.5;
+    exitMat.position.set(interior.exitDoorX, 0.6, interior.exitDoorY);
+    this.interiorGroup.add(exitMat);
+
+    for (const prop of interior.props) {
+      const pGroup = new THREE.Group();
+      pGroup.position.set(prop.x + prop.w * 0.5, 0, prop.y + prop.h * 0.5);
+
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(prop.w, prop.height, prop.h),
+        new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.55 })
+      );
+      base.position.y = prop.height * 0.5;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      pGroup.add(base);
+
+      if (prop.kind === 'shelf') {
+        const itemMat = new THREE.MeshStandardMaterial({
+          color: prop.accentColor || '#E5A93C',
+          roughness: 0.4,
+        });
+        for (let sx = -prop.w * 0.36; sx <= prop.w * 0.36; sx += 26) {
+          const box = new THREE.Mesh(new THREE.BoxGeometry(16, 10, prop.h * 0.6), itemMat);
+          box.position.set(sx, prop.height + 5, 0);
+          pGroup.add(box);
+        }
+      } else if (prop.kind === 'fridge') {
+        const glass = new THREE.Mesh(
+          new THREE.BoxGeometry(prop.w - 14, prop.height - 10, 4),
+          new THREE.MeshStandardMaterial({
+            color: 0xe0f2fe,
+            emissive: 0x38bdf8,
+            emissiveIntensity: 0.35,
+            roughness: 0.15,
+          })
+        );
+        glass.position.set(0, prop.height * 0.5, prop.h * 0.5 + 1);
+        pGroup.add(glass);
+      } else if (prop.kind === 'checkout') {
+        const belt = new THREE.Mesh(
+          new THREE.BoxGeometry(prop.w * 0.55, 4, prop.h * 0.7),
+          new THREE.MeshStandardMaterial({ color: 0x090d14, roughness: 0.8 })
+        );
+        belt.position.set(-prop.w * 0.15, prop.height + 2, 0);
+        const monitor = new THREE.Mesh(
+          new THREE.BoxGeometry(18, 16, 10),
+          new THREE.MeshStandardMaterial({
+            color: 0x0f172a,
+            emissive: prop.accentColor || '#38BDF8',
+            emissiveIntensity: 0.45,
+          })
+        );
+        monitor.position.set(prop.w * 0.25, prop.height + 8, 0);
+        pGroup.add(belt, monitor);
+      }
+
+      this.interiorGroup.add(pGroup);
+    }
+
+    this.loadedInteriorId = interior.id;
+  }
+
+  public updateState(state: ThreeWorldSyncState) {
+    this.lastState = state;
+  }
+
+  private updateAtmosphere(state: ThreeWorldSyncState, dt: number) {
+    const t = state.timeOfDay;
+    const sunAngle = ((t - 6) / 24) * Math.PI * 2;
+    const sunElev = Math.sin(sunAngle);
+
+    if (sunElev > 0.42) {
+      _skyColor.copy(_daySky);
+    } else if (sunElev > 0.12) {
+      const k = (sunElev - 0.12) / 0.3;
+      _skyColor.lerpColors(_goldenSky, _daySky, k);
+    } else if (sunElev > -0.14) {
+      const k = (sunElev + 0.14) / 0.26;
+      _skyColor.lerpColors(_sunsetSky, _goldenSky, k);
+    } else {
+      const k = Math.min(1, (-0.14 - sunElev) / 0.35);
+      _skyColor.lerpColors(_sunsetSky, _nightSky, k);
+    }
+
+    if (state.weather === 'yagmurlu') {
+      _skyColor.lerp(_rainSky, 0.55);
+      this.fogExp.density = 0.00054;
+      this.rainPoints.visible = true;
+      this.rainPoints.position.set(state.player.x, 0, state.player.y);
+      const rPos = this.rainPoints.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < rPos.count; i++) {
+        let py = rPos.getY(i) - dt * 240;
+        if (py < 0) py = 220;
+        rPos.setY(i, py);
+      }
+      rPos.needsUpdate = true;
+    } else if (state.weather === 'sisli') {
+      _skyColor.lerp(_rainSky, 0.45);
+      this.fogExp.density = 0.00084;
+      this.rainPoints.visible = false;
+    } else {
+      this.fogExp.density = 0.00031;
+      this.rainPoints.visible = false;
+    }
+
+    (this.scene.background as THREE.Color).copy(_skyColor);
+    this.fogExp.color.copy(_skyColor);
+
+    this.keyLight.intensity = sunElev > 0 ? 1.25 + sunElev * 1.15 : 0.48;
+    this.keyLight.color.setHex(sunElev < 0.35 && sunElev > -0.1 ? 0xffcf94 : 0xfff1d6);
+    this.hemiLight.intensity = sunElev > 0 ? 0.88 : 0.45;
+    this.lampBulbsMat.color.setHex(sunElev < 0.14 ? 0xfbbf24 : 0x94a3b8);
+
+    if (this.runwayEdgeMat) {
+      const pulse = Math.floor(state.timeSec * 3.5) % 2 === 0;
+      this.runwayEdgeMat.color.setHex(sunElev < 0.25 ? (pulse ? 0xfef08a : 0xf59e0b) : 0xdbeafe);
+    }
+
+    if (this.cloudGroup) {
+      this.cloudGroup.visible = state.weather !== 'yagmurlu';
+      this.cloudGroup.position.x = Math.sin(state.timeSec * 0.03) * 140;
+    }
+  }
+
+  private renderFrame(dt: number) {
+    if (this.disposed) return;
+    const state = this.lastState;
+    if (!state) {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
+    this.ensurePlayerRigRole(state.player.roleId);
+
+    if (state.activeInterior) {
+      this.cityGroup.visible = false;
+      this.dynamicGroup.visible = false;
+      this.missionBeacon.visible = false;
+      this.rainPoints.visible = false;
+      this.interiorGroup.visible = true;
+
+      this.loadInterior3D(state.activeInterior);
+      (this.scene.background as THREE.Color).setHex(0x090d14);
+      this.fogExp.color.setHex(0x090d14);
+      this.fogExp.density = 0.0002;
+      this.keyLight.intensity = 1.8;
+      this.hemiLight.intensity = 0.9;
+
+      this.interiorPlayerRig.group.position.set(state.interiorPlayer.x, 0, state.interiorPlayer.y);
+      this.interiorPlayerRig.group.rotation.y = -state.interiorPlayer.angle;
+      const swing = Math.sin(state.interiorPlayer.walkPhase) * 0.55;
+      this.interiorPlayerRig.leftLeg.rotation.z = swing;
+      this.interiorPlayerRig.rightLeg.rotation.z = -swing;
+      this.interiorPlayerRig.leftArm.rotation.z = -swing * 0.7;
+      this.interiorPlayerRig.rightArm.rotation.z = swing * 0.7;
+
+      const seenNpcIds = new Set<string>();
+      for (const npc of state.interiorNpcs) {
+        seenNpcIds.add(npc.id);
+        let rig = this.interiorNpcRigs.get(npc.id);
+        if (!rig) {
+          const isMuammer = npc.name.includes('Muammer');
+          const isImam = npc.role === 'imam';
+          rig = createHumanRig({
+            hairStyle: isMuammer ? 'bald_sides' : isImam ? 'takke' : 'short',
+            hairHex: isMuammer ? '#4B5563' : '#1F2937',
+            hatHex: '#F8FAFC',
+            skinHex: '#E2B49A',
+            shirtHex: npc.shirtColor,
+            jacketHex: npc.shirtColor,
+            pantsHex: '#1E293B',
+            beard: isImam,
+            mustache: isMuammer,
+            bodyWidthScale: isMuammer ? 1.12 : 1.0,
+            bodyHeightScale: 1.0,
+          });
+          this.interiorNpcRigs.set(npc.id, rig);
+          this.interiorGroup.add(rig.group);
+        }
+        rig.group.position.set(npc.x, 0, npc.y);
+      }
+      for (const [id, rig] of this.interiorNpcRigs) {
+        if (!seenNpcIds.has(id)) {
+          this.interiorGroup.remove(rig.group);
+          this.interiorNpcRigs.delete(id);
+        }
+      }
+
+      _camTarget.set(state.interiorPlayer.x, 185, state.interiorPlayer.y + 150);
+      _lookTarget.set(state.interiorPlayer.x, 12, state.interiorPlayer.y - 25);
+      const damp = 1 - Math.exp(-8 * dt);
+      this.camera.position.lerp(_camTarget, damp);
+      this.camera.lookAt(_lookTarget);
+      this.keyLight.position.set(
+        state.activeInterior.width * 0.5,
+        280,
+        state.activeInterior.height * 0.5 + 120
+      );
+      this.keyLight.target.position.set(
+        state.activeInterior.width * 0.5,
+        0,
+        state.activeInterior.height * 0.5
+      );
+    } else {
+      this.cityGroup.visible = true;
+      this.dynamicGroup.visible = true;
+      this.interiorGroup.visible = false;
+
+      this.updateAtmosphere(state, dt);
+      this.waterMesh.position.y = -0.8 + Math.sin(state.timeSec * 1.6) * 0.2;
+      for (const dish of this.radarDishes) {
+        dish.rotation.y += dt * 1.3;
+      }
+      if (this.windsockPivot) {
+        this.windsockPivot.rotation.y = Math.sin(state.timeSec * 1.6) * 0.18 + 0.35;
+      }
+
+      // Update Vehicles & Aircraft
+      const seenVehIds = new Set<string>();
+      let playerIsAircraft = false;
+      for (const v of state.vehicles) {
+        seenVehIds.add(v.id);
+        let entry = this.vehicleRigs.get(v.id);
+        if (!entry || entry.color !== v.color || entry.type !== v.type) {
+          if (entry) {
+            this.dynamicGroup.remove(entry.rig.group);
+          }
+          const rig = v.isAircraft
+            ? createAircraftRig(v.type, v.color)
+            : createDetailedVehicleRig(v.type, v.color, v.isPolice);
+          entry = { rig, color: v.color, type: v.type };
+          this.vehicleRigs.set(v.id, entry);
+          this.dynamicGroup.add(rig.group);
+        }
+        const rig = entry.rig;
+        const groundY = v.isAircraft && v.z > 2 ? 0 : getTerrainHeight(v.x, v.y);
+        rig.group.position.set(v.x, groundY + (v.z || 0), v.y);
+        rig.group.rotation.order = 'YXZ';
+        rig.group.rotation.y = -v.angle;
+        rig.group.rotation.x = v.roll || 0;
+        rig.group.rotation.z = v.pitch || 0;
+
+        // Suspension vertical bounce when driving on rough dirt/rock
+        if (!v.isAircraft && Math.abs(v.speed) > 25) {
+          const bounce = Math.sin(state.timeSec * 18 + v.x * 0.05) * 0.22;
+          rig.chassisGroup.position.y = bounce;
+        } else {
+          rig.chassisGroup.position.y = 0;
+        }
+
+        if (rig.riderGroup) {
+          rig.riderGroup.visible = v.occupiedByPlayer || v.isTraffic;
+        }
+        if (rig.doorPivot) {
+          const targetDoor = v.doorOpenTimer > 0 ? 1.05 : 0;
+          rig.doorPivot.rotation.y += (targetDoor - rig.doorPivot.rotation.y) * Math.min(1, dt * 10);
+        }
+        if (rig.wheels) {
+          for (const w of rig.wheels) {
+            w.rotation.z -= v.speed * dt * 0.18;
+          }
+        }
+        if (rig.tailLights) {
+          const braking = v.occupiedByPlayer && state.player.isBraking;
+          rig.tailLights.color.setHex(braking ? 0xff2a2a : 0x991b1b);
+        }
+        if (rig.sirenRed && rig.sirenBlue) {
+          const flash = Math.floor(state.timeSec * 8) % 2 === 0;
+          rig.sirenRed.color.setHex(flash ? 0xff2222 : 0x450a0a);
+          rig.sirenBlue.color.setHex(flash ? 0x172554 : 0x3b82f6);
+        }
+        if (rig.beaconAmber) {
+          const flash = Math.floor(state.timeSec * 5) % 2 === 0;
+          rig.beaconAmber.color.setHex(flash ? 0xfbbf24 : 0x78350f);
+        }
+        if (rig.smokeCloud) {
+          rig.smokeCloud.visible = v.health < 55;
+          if (rig.smokeCloud.visible) {
+            rig.smokeCloud.position.y = 14 + ((state.timeSec * 12) % 8);
+            rig.smokeCloud.rotation.y += dt * 2;
+          }
+        }
+        if (rig.propellers && rig.propellers.length > 0) {
+          const spinDelta = dt * (v.occupiedByPlayer || Math.abs(v.speed) > 1 ? 6 + Math.abs(v.speed) * 0.11 : 0);
+          for (const prop of rig.propellers) {
+            prop.rotation.x += spinDelta;
+          }
+        } else if (rig.propeller) {
+          rig.propeller.rotation.x += dt * (4 + Math.abs(v.speed) * 0.09);
+        }
+        if (rig.afterburner) {
+          rig.afterburner.visible = v.occupiedByPlayer && v.speed > 180;
+          if (rig.afterburner.visible) {
+            rig.afterburner.scale.y = 0.8 + Math.random() * 0.65;
+          }
+        }
+        if (rig.gearGroup) {
+          rig.gearGroup.visible = v.gearDown;
+        }
+        if (v.occupiedByPlayer && v.isAircraft) {
+          playerIsAircraft = true;
+        }
+      }
+      for (const [id, entry] of this.vehicleRigs) {
+        if (!seenVehIds.has(id)) {
+          this.dynamicGroup.remove(entry.rig.group);
+          this.vehicleRigs.delete(id);
+        }
+      }
+
+      // Update Street Pedestrians & Police NPCs
+      const seenPedIds = new Set<string>();
+      for (const p of state.pedestrians) {
+        seenPedIds.add(p.id);
+        let rig = this.pedRigs.get(p.id);
+        if (!rig) {
+          rig = createHumanRig(
+            {
+              hairStyle: 'short',
+              hairHex: p.hairColor || '#18181B',
+              skinHex: p.skinColor,
+              shirtHex: p.coatColor,
+              jacketHex: p.coatColor,
+              pantsHex: '#0F172A',
+              bodyWidthScale: 0.98,
+              bodyHeightScale: 0.98,
+            },
+            p.isPolice
+          );
+          this.pedRigs.set(p.id, rig);
+          this.dynamicGroup.add(rig.group);
+        }
+        const py = getTerrainHeight(p.x, p.y);
+        rig.group.position.set(p.x, py, p.y);
+        rig.group.rotation.y = -Math.atan2(p.vy, p.vx);
+        const pSwing = Math.sin(p.walkPhase) * 0.48;
+        rig.leftLeg.rotation.z = pSwing;
+        rig.rightLeg.rotation.z = -pSwing;
+        rig.leftArm.rotation.z = -pSwing * 0.6;
+        rig.rightArm.rotation.z = pSwing * 0.6;
+        rig.group.rotation.z = p.hitTimer > 0 ? -0.25 : 0;
+      }
+      for (const [id, rig] of this.pedRigs) {
+        if (!seenPedIds.has(id)) {
+          this.dynamicGroup.remove(rig.group);
+          this.pedRigs.delete(id);
+        }
+      }
+
+      // Update Fixed Town Workplace NPCs (Erdem, Lütfi, Battal, Ali Varış, Mustafa, Muammer, Polat, Orhan, Selim, Muhterem + Airport staff)
+      if (state.workplaceNpcs) {
+        const seenWp = new Set<string>();
+        for (const wNpc of state.workplaceNpcs) {
+          seenWp.add(wNpc.id);
+          let entry = this.workplaceNpcRigs.get(wNpc.id);
+          if (!entry) {
+            const rig = createHumanRig(wNpc.appearance);
+            const tag = createNameplateSprite(wNpc.name, wNpc.title.split('(')[0].trim(), '#E5A93C');
+            rig.group.add(tag);
+            entry = { rig, tag };
+            this.workplaceNpcRigs.set(wNpc.id, entry);
+            this.dynamicGroup.add(rig.group);
+          }
+          const ny = getTerrainHeight(wNpc.x, wNpc.y);
+          entry.rig.group.position.set(wNpc.x, ny, wNpc.y);
+          entry.rig.group.rotation.y = -wNpc.angle;
+          // Gentle idle breathing
+          entry.rig.bodyRoot.position.y = Math.sin(state.timeSec * 2.2 + wNpc.x) * 0.25;
+          const distToPlayer = Math.hypot(wNpc.x - state.player.x, wNpc.y - state.player.y);
+          entry.tag.visible = distToPlayer < 320;
+        }
+        for (const [id, entry] of this.workplaceNpcRigs) {
+          if (!seenWp.has(id)) {
+            this.dynamicGroup.remove(entry.rig.group);
+            this.workplaceNpcRigs.delete(id);
+          }
+        }
+      }
+
+      // Update Farm Animals
+      if (state.farmAnimals) {
+        const seenAnimals = new Set<string>();
+        for (const animal of state.farmAnimals) {
+          seenAnimals.add(animal.id);
+          let rig = this.animalRigs.get(animal.id);
+          if (!rig) {
+            rig = createFarmAnimalRig(animal.species);
+            this.animalRigs.set(animal.id, rig);
+            this.dynamicGroup.add(rig.group);
+          }
+          const ay = getTerrainHeight(animal.x, animal.y);
+          rig.group.position.set(animal.x, ay, animal.y);
+          rig.group.rotation.y = -animal.angle;
+          const stride = Math.sin(animal.walkPhase) * 0.35;
+          rig.legs.forEach((l, idx) => {
+            l.rotation.z = idx % 2 === 0 ? stride : -stride;
+          });
+        }
+        for (const [id, rig] of this.animalRigs) {
+          if (!seenAnimals.has(id)) {
+            this.dynamicGroup.remove(rig.group);
+            this.animalRigs.delete(id);
+          }
+        }
+      }
+
+      // Update Remote Multiplayer Players with Billboarded Overhead Nameplates
+      const seenRemoteIds = new Set<string>();
+      for (const m of state.remoteMembers) {
+        seenRemoteIds.add(m.uid);
+        let entry = this.remoteRigs.get(m.uid);
+        const roleDef = getRoleById(m.role);
+        if (!entry || entry.role !== m.role || entry.displayName !== m.displayName) {
+          if (entry) this.dynamicGroup.remove(entry.rig.group);
+          const rig = createHumanRig(roleDef.appearance);
+          const labelSprite = createNameplateSprite(m.displayName, roleDef.profession, roleDef.accentHex);
+          rig.group.add(labelSprite);
+          entry = { rig, labelSprite, displayName: m.displayName, role: m.role };
+          this.remoteRigs.set(m.uid, entry);
+          this.dynamicGroup.add(rig.group);
+        }
+        const ry = getTerrainHeight(m.renderX, m.renderY) + (m.renderZ ?? m.z ?? 0);
+        entry.rig.group.position.set(m.renderX, ry, m.renderY);
+        entry.rig.group.rotation.y = -m.angle;
+        const dist = Math.hypot(m.renderX - state.player.x, m.renderY - state.player.y);
+        entry.labelSprite.visible = dist < 620;
+        const rSwing =
+          m.animState === 'walk' || m.animState === 'run'
+            ? Math.sin(state.timeSec * (m.animState === 'run' ? 11 : 7)) * 0.52
+            : 0;
+        entry.rig.leftLeg.rotation.z = rSwing;
+        entry.rig.rightLeg.rotation.z = -rSwing;
+        entry.rig.leftArm.rotation.z = -rSwing * 0.65;
+        entry.rig.rightArm.rotation.z = rSwing * 0.65;
+      }
+      for (const [id, entry] of this.remoteRigs) {
+        if (!seenRemoteIds.has(id)) {
+          this.dynamicGroup.remove(entry.rig.group);
+          this.remoteRigs.delete(id);
+        }
+      }
+
+      // Update Local Player & Weapon Visual
+      const playerGroundY = getTerrainHeight(state.player.x, state.player.y);
+      this.playerRig.group.visible = !state.player.inVehicle;
+      const activeWep = state.player.selectedWeapon ?? 'yumruk';
+      setCharacterWeaponVisual(this.playerRig, activeWep, state.player.muzzleFlashTimer ?? 0);
+
+      if (!state.player.inVehicle) {
+        const jumpLift = Math.max(0, state.player.z || 0);
+        this.playerRig.group.position.set(state.player.x, playerGroundY + jumpLift, state.player.y);
+        this.playerRig.group.rotation.y = -state.player.angle;
+
+        if (jumpLift > 1.5 || state.player.isJumping) {
+          this.playerRig.leftLeg.rotation.z = -0.35;
+          this.playerRig.rightLeg.rotation.z = 0.4;
+          this.playerRig.leftArm.rotation.z = 0.55;
+          this.playerRig.rightArm.rotation.z = 0.55;
+        } else {
+          const swing = Math.sin(state.player.walkPhase) * 0.58;
+          this.playerRig.leftLeg.rotation.z = swing;
+          this.playerRig.rightLeg.rotation.z = -swing;
+          this.playerRig.leftArm.rotation.z = -swing * 0.7;
+
+          if (state.player.attackTimer > 0) {
+            this.playerRig.rightArm.rotation.z = activeWep === 'sopa' || activeWep === 'yumruk' ? 1.55 : 1.48;
+          } else if (activeWep !== 'yumruk' && activeWep !== 'sopa') {
+            this.playerRig.rightArm.rotation.z = 1.15;
+          } else {
+            this.playerRig.rightArm.rotation.z = swing * 0.7;
+          }
+          this.playerRig.bodyRoot.position.y =
+            state.player.speed < 5 ? Math.sin(state.timeSec * 2.5) * 0.25 : 0;
+        }
+        this.playerRig.group.rotation.z = state.player.hitTimer > 0 ? -0.22 : 0;
+      }
+
+      // Update Pooled Bullet Tracers
+      const tracers = state.tracers ?? [];
+      for (let i = 0; i < this.tracerPool.length; i++) {
+        const mesh = this.tracerPool[i];
+        const tr = tracers[i];
+        if (!tr) {
+          mesh.visible = false;
+          continue;
+        }
+        mesh.visible = true;
+        _tempVec.set(tr.x1, tr.z1, tr.y1);
+        _tempVec2.set(tr.x2, tr.z2, tr.y2);
+        const len = Math.max(1, _tempVec.distanceTo(_tempVec2));
+        mesh.position.lerpVectors(_tempVec, _tempVec2, 0.5);
+        mesh.scale.set(1, len, 1);
+        _tempVec2.sub(_tempVec).normalize();
+        _quat.setFromUnitVectors(_upVec, _tempVec2);
+        mesh.quaternion.copy(_quat);
+        const mat = mesh.material as THREE.MeshBasicMaterial;
+        mat.color.set(tr.color);
+        mat.opacity = Math.max(0.1, tr.life / Math.max(0.01, tr.maxLife));
+      }
+
+      // Update Pooled Spark/Dust/Explosion Particles
+      const particles = state.particles ?? [];
+      for (let i = 0; i < this.particlePool.length; i++) {
+        const mesh = this.particlePool[i];
+        const pt = particles[i];
+        if (!pt) {
+          mesh.visible = false;
+          continue;
+        }
+        mesh.visible = true;
+        mesh.position.set(pt.x, pt.z, pt.y);
+        const lifeRatio = Math.max(0.1, pt.life / Math.max(0.01, pt.maxLife));
+        mesh.scale.setScalar(pt.size * (0.6 + (1 - lifeRatio) * 0.8));
+        const mat = mesh.material as THREE.MeshBasicMaterial;
+        mat.color.set(pt.color);
+        mat.opacity = lifeRatio * 0.85;
+      }
+
+      // Mission Beacon
+      if (state.activeMissionStep) {
+        const my = getTerrainHeight(state.activeMissionStep.targetX, state.activeMissionStep.targetY);
+        this.missionBeacon.visible = true;
+        this.missionBeacon.position.set(
+          state.activeMissionStep.targetX,
+          my,
+          state.activeMissionStep.targetY
+        );
+        this.missionBeacon.rotation.y = state.timeSec * 1.4;
+      } else {
+        this.missionBeacon.visible = false;
+      }
+
+      // Independent Touch Orbit Camera + Dynamic Speed FOV (San Andreas speed feel)
+      const targetFov = state.player.inVehicle
+        ? 56 + Math.min(14, Math.abs(state.player.speed) * 0.022)
+        : 55;
+      if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+        this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
+        this.camera.updateProjectionMatrix();
+      }
+
+      const dist = playerIsAircraft ? 138 : state.player.inVehicle ? 86 : 64;
+      const targetY =
+        (playerIsAircraft ? state.player.z : playerGroundY + (state.player.z || 0)) +
+        (state.player.inVehicle ? 11 : 14);
+      const horizDist = dist * Math.cos(state.cameraPitch);
+      const camY = targetY + dist * Math.sin(state.cameraPitch);
+
+      const shakeX = state.cameraShake > 0 ? (Math.random() - 0.5) * state.cameraShake * 5 : 0;
+      const shakeY = state.cameraShake > 0 ? (Math.random() - 0.5) * state.cameraShake * 5 : 0;
+
+      const desiredCamX = state.player.x - Math.cos(state.cameraYaw) * horizDist + shakeX;
+      const desiredCamZ = state.player.y - Math.sin(state.cameraYaw) * horizDist;
+
+      _camTarget.set(
+        desiredCamX,
+        Math.max(getTerrainHeight(desiredCamX, desiredCamZ) + 8, camY + shakeY),
+        desiredCamZ
+      );
+      _lookTarget.set(state.player.x, targetY, state.player.y);
+
+      const damp = 1 - Math.exp(-12 * dt);
+      this.camera.position.lerp(_camTarget, damp);
+      this.camera.lookAt(_lookTarget);
+
+      this.keyLight.position.set(state.player.x + 280, playerGroundY + 460, state.player.y + 240);
+      this.keyLight.target.position.set(state.player.x, playerGroundY, state.player.y);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private scheduleNextTick() {
+    let lastTime = performance.now();
+
+    const step = () => {
+      if (this.disposed) return;
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      this.renderFrame(dt);
+
+      if (this.isSoftwareGl) {
+        const gl = this.renderer.getContext() as WebGL2RenderingContext;
+        if (typeof gl.fenceSync === 'function') {
+          const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          gl.flush();
+          if (sync) gl.deleteSync(sync);
+        }
+        this.timerId = window.setTimeout(step, 45);
+      } else {
+        this.rafId = window.requestAnimationFrame(step);
+      }
+    };
+
+    if (this.isSoftwareGl) {
+      this.timerId = window.setTimeout(step, 16);
+    } else {
+      this.rafId = window.requestAnimationFrame(step);
+    }
+  }
+
+  public dispose() {
+    this.disposed = true;
+    if (this.rafId) window.cancelAnimationFrame(this.rafId);
+    if (this.timerId) window.clearTimeout(this.timerId);
+    window.removeEventListener('resize', this.handleResize);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          m.dispose();
+        }
+      }
+    });
+    this.envRT.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
