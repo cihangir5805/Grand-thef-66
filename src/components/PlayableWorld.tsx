@@ -35,9 +35,18 @@ import {
 import {
   AIRPORT_APRON,
   AIRPORT_BOUNDS,
+  AIRPORT_EAST_APRON,
   AIRPORT_RUNWAY_CROSS,
   BAY_BOUNDS,
   DIRT_ROAD_POINTS,
+  POWER_PLANT_BOUNDS,
+  QUARRY_BOUNDS,
+  SEHITLIK_BOUNDS,
+  YEMEKSEPETI_BOUNDS,
+  YENISEHIR_BOUNDS,
+  YENISEHIR_FIELDS,
+  YENISEHIR_ROAD_X,
+  YENISEHIR_ROAD_Y,
   getSurfacePhysics,
   getTerrainSlope,
   getTerrainSurface,
@@ -103,6 +112,7 @@ export interface PlayableHudSnapshot {
   isAircraft: boolean;
   inVehicle: boolean;
   vehicleName: string;
+  vehiclePower: string;
   vehicleHealth: number;
   activeMission: RoleMission | null;
   stepIndex: number;
@@ -138,6 +148,7 @@ interface PlayableWorldProps {
   onBuyDirectProduct: (productId: ProductId, cost: number, respectGain: number) => void;
   onCashierSalary: (salary: number, customerName: string, storeName: string) => void;
   onBarberService: (cost: number, respectGain: number) => void;
+  onRentVehicle?: (vehicleId: VehicleId, rentPrice: number) => void;
   onPurchaseVehicle?: (vehicleId: VehicleId, price: number) => void;
   onCustomizeVehicle?: (
     vehicleId: VehicleId,
@@ -180,6 +191,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
   onBuyDirectProduct,
   onCashierSalary,
   onBarberService,
+  onRentVehicle,
   onPurchaseVehicle,
   onCustomizeVehicle,
   onSelectWeapon,
@@ -379,6 +391,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
   const [activeWorkStep, setActiveWorkStep] = useState<MissionStep | null>(null);
   const [npcDialogue, setNpcDialogue] = useState<WorkplaceNpc | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [minimapExpanded, setMinimapExpanded] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -482,9 +495,11 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     const mainVeh = worldRef.current.vehicles.find((v) => v.id === 'veh_player_main');
     if (mainVeh) {
       const def = getVehicleById(profile.selectedVehicle);
-      const customColor = profile.vehicleCustomizations?.[profile.selectedVehicle]?.color;
+      const isCarOrSuv = def.vehicleClass === 'car' || def.vehicleClass === 'suv';
+      const cust = profile.vehicleCustomizations?.[profile.selectedVehicle];
       mainVeh.type = profile.selectedVehicle;
-      mainVeh.color = customColor || def.colorPrimary;
+      mainVeh.color = cust?.color || def.colorPrimary;
+      mainVeh.bodyKit = isCarOrSuv ? (cust?.bodyKit ?? 0) : 0;
     }
   }, [profile.selectedVehicle, profile.vehicleCustomizations]);
 
@@ -493,7 +508,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     const nextHp = Math.max(0, healthRef.current - amount);
     healthRef.current = nextHp;
     w.player.hitTimer = 0.25;
-    w.camera.shake = Math.min(1, w.camera.shake + amount * 0.035);
+    w.camera.shake = Math.min(0.45, w.camera.shake + amount * 0.014);
     setDamageFlash(true);
     window.setTimeout(() => setDamageFlash(false), 180);
 
@@ -591,11 +606,12 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
   const handleJump = () => {
     const w = worldRef.current;
     const p = w.player;
-    if (w.activeInteriorId || p.inVehicle || p.z > 0.6) return;
-    if (p.stamina < 6) return;
-    p.vz = 152;
-    p.z = 1;
-    p.stamina = Math.max(0, p.stamina - 6);
+    if (w.activeInteriorId || p.inVehicle || p.z > 3.5) return;
+    if (p.stamina < 3) return;
+    const isRunning = p.speed > 125;
+    p.vz = isRunning ? 182 : 164;
+    p.z = Math.max(1, p.z);
+    p.stamina = Math.max(0, p.stamina - 3);
     soundEngine.playJump();
   };
 
@@ -633,6 +649,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
       p.speed = 0;
       setIsInVehicleUI(false);
       setIsInAircraftUI(false);
+      soundEngine.stopVehicleAudio();
       soundEngine.playCarDoor();
       return;
     }
@@ -652,6 +669,30 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
       if (bestVeh.health <= 5 && !bestVeh.isAircraft) {
         showToast('Bu araç ağır hasarlı! Erdem Oto Serviste tamir ettir.');
         return;
+      }
+      if (!bestVeh.isAircraft) {
+        const vehDef = getVehicleById(bestVeh.type);
+        const owned = profile.unlockedVehicles.includes(vehDef.id);
+        const rented = (profile.rentedVehicles ?? []).includes(vehDef.id);
+        if (vehDef.farmMachine && !owned && !rented) {
+          const rentPrice = vehDef.rentPrice ?? 500;
+          if (profile.cash < rentPrice || !onRentVehicle) {
+            showToast(
+              `${vehDef.name} kiralama ücreti ${formatTurkishCash(rentPrice)}! Yeterli nakitin yok.`
+            );
+            return;
+          }
+          onRentVehicle(vehDef.id, rentPrice);
+          soundEngine.playCashReward();
+          showToast(
+            `${vehDef.name} kiralandı (-${formatTurkishCash(rentPrice)})! Artık satın alabilirsin.`
+          );
+        }
+      }
+      if (!bestVeh.isAircraft) {
+        const vehDef = getVehicleById(bestVeh.type);
+        const isCarOrSuv = vehDef.vehicleClass === 'car' || vehDef.vehicleClass === 'suv';
+        bestVeh.bodyKit = isCarOrSuv ? (profile.vehicleCustomizations?.[vehDef.id]?.bodyKit ?? 0) : 0;
       }
       bestVeh.occupiedByPlayer = true;
       bestVeh.isTraffic = false;
@@ -673,7 +714,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         triggerWantedLevel(2, 'Polis aracına binildi');
       }
       if (bestVeh.isAircraft) {
-        showToast('GAZ ile pistte hızlan, ardından YÜKSEL ile havalan!');
+        showToast('GAZ ile uzun pistte hızlan, ardından YÜKSEL ile havalan!');
       }
     }
   };
@@ -729,7 +770,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     veh.health = Math.max(0, veh.health - dmg);
     if (prevHp > 0 && veh.health === 0) {
       soundEngine.playExplosion();
-      worldRef.current.camera.shake = Math.min(1, worldRef.current.camera.shake + 0.7);
+      worldRef.current.camera.shake = Math.min(0.55, worldRef.current.camera.shake + 0.32);
       spawnParticleBurst(veh.x, veh.y, veh.z + 10, 26, '#F97316', 145, 7, 0.85);
       spawnParticleBurst(veh.x, veh.y, veh.z + 16, 16, '#1E293B', 95, 9, 1.15);
       triggerWantedLevel(Math.max(2, worldRef.current.player.wantedLevel + 1), 'Araç patlaması');
@@ -824,7 +865,10 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     p.lastShotMs = nowMs;
     p.attackTimer = 0.16;
     p.muzzleFlashTimer = 0.09;
-    w.camera.shake = Math.min(1, w.camera.shake + (weaponId === 'pompali' || weaponId === 'keskin' ? 0.28 : 0.1));
+    w.camera.shake = Math.min(
+      0.42,
+      w.camera.shake + (weaponId === 'pompali' || weaponId === 'keskin' ? 0.12 : 0.045)
+    );
     ammoCacheRef.current[weaponId] = Math.max(0, currentAmmo - 1);
     onConsumeAmmo?.(weaponId, 1);
     soundEngine.playGunshot(
@@ -1047,8 +1091,190 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
       return;
     }
 
-    // 5. City Location Action
+    // 5. City Location Action (including soil/aggregate hauling jobs & Kasaba Şehitliği)
     if (nearLocation) {
+      const activeVeh = p.vehicleId
+        ? w.vehicles.find((v) => v.id === p.vehicleId)
+        : null;
+
+      // 5A. Sacred Kasaba Şehitliği — calm tribute action
+      if (nearLocation.kind === 'sehitlik') {
+        soundEngine.playMissionSuccess();
+        onMissionReward(0, 25, 'Kasaba Şehitliği: Saygı duruşu ve dua (+25 İtibar)');
+        showToast('Kasaba Şehitliği: Aziz şehitlerimize saygıyla anıldı (+25 İtibar)');
+        return;
+      }
+
+      // 5B. Soil & Aggregate Quarry — excavate & load dump truck/tractor/harvester/excavator
+      if (nearLocation.kind === 'quarry') {
+        const isFarmCargoVeh = (v: WorldVehicle) =>
+          !v.isAircraft && (v.type === 'traktor' || Boolean(getVehicleById(v.type).farmMachine));
+        const heavyTarget =
+          activeVeh &&
+          (activeVeh.type === 'damperli_kamyon' ||
+            activeVeh.type === 'ekskavator' ||
+            isFarmCargoVeh(activeVeh))
+            ? activeVeh
+            : w.vehicles.find(
+                (v) =>
+                  (v.type === 'damperli_kamyon' || isFarmCargoVeh(v)) &&
+                  Math.hypot(v.x - nearLocation.x, v.y - nearLocation.y) < 280
+              );
+
+        if (heavyTarget) {
+          if (heavyTarget.hasCargo) {
+            soundEngine.playClick();
+            showToast(
+              'Kasa zaten dolu! Yükü Çiftlik, Beton Santrali veya Termik Santrale teslim et.'
+            );
+            return;
+          }
+          const isFarmSoil = isFarmCargoVeh(heavyTarget);
+          heavyTarget.hasCargo = true;
+          heavyTarget.cargoType = isFarmSoil ? 'farm_soil' : 'aggregate';
+          // If player is loading via excavator, also fill nearby parked dump truck automatically!
+          if (activeVeh?.type === 'ekskavator') {
+            const nearbyTruck = w.vehicles.find(
+              (v) =>
+                v.type === 'damperli_kamyon' &&
+                Math.hypot(v.x - activeVeh.x, v.y - activeVeh.y) < 260
+            );
+            if (nearbyTruck) {
+              nearbyTruck.hasCargo = true;
+              nearbyTruck.cargoType = 'aggregate';
+              spawnParticleBurst(nearbyTruck.x, nearbyTruck.y, 18, 18, '#7C4D25', 85, 4.5, 0.7);
+            }
+          }
+          spawnParticleBurst(heavyTarget.x, heavyTarget.y, 16, 16, '#8B623D', 75, 4, 0.65);
+          soundEngine.playCashReward();
+          showToast(
+            isFarmSoil
+              ? 'Verimli toprak yüklendi! Çiftliğe (Battal) götürüp tarlaya boşalt.'
+              : 'Agrega & toprak yüklendi! Termik Santrale, Beton Santraline veya Çiftliğe teslim et.'
+          );
+          return;
+        }
+        soundEngine.playClick();
+        showToast(
+          'Buradaki ekskavatör, damperli kamyon veya traktöre binip toprak/agrega yükleyebilirsin.'
+        );
+        return;
+      }
+
+      // 5C. Deliver soil/aggregate cargo to Farm, Yenişehir Fields, Concrete Plant, or Power Plant
+      if (
+        activeVeh?.hasCargo &&
+        activeVeh.cargoType !== 'food_order' &&
+        (nearLocation.kind === 'farm' ||
+          nearLocation.kind === 'field' ||
+          nearLocation.kind === 'concrete' ||
+          nearLocation.kind === 'power_plant')
+      ) {
+        activeVeh.hasCargo = false;
+        activeVeh.cargoType = 'none';
+        spawnParticleBurst(activeVeh.x, activeVeh.y, 18, 22, '#7C4D25', 95, 5, 0.75);
+        soundEngine.playMissionSuccess();
+
+        const isPower = nearLocation.kind === 'power_plant';
+        const isConcrete = nearLocation.kind === 'concrete';
+        const isField = nearLocation.kind === 'field';
+        const basePay = isPower ? 2600 : isField ? 2450 : isConcrete ? 2400 : 2250;
+        const roleBonus =
+          ((nearLocation.kind === 'farm' || isField) && profile.selectedRole === 'battal') ||
+          ((isConcrete || isPower) && profile.selectedRole === 'mustafa')
+            ? 1.25
+            : 1.0;
+        const payout = Math.round(basePay * roleBonus);
+        const rep = isPower ? 65 : 55;
+        const label = isPower
+          ? 'Termik Santral agrega teslimatı'
+          : isConcrete
+            ? 'Beton Santrali agrega teslimatı'
+            : isField
+              ? 'Yenişehir tarlalarına toprak dökümü'
+              : 'Çiftlik verimli toprak dökümü';
+        onMissionReward(payout, rep, `${label} (+${formatTurkishCash(payout)})`);
+        showToast(`${label} tamamlandı! +${formatTurkishCash(payout)} (+${rep} İtibar)`);
+        return;
+      }
+
+      // 5D. Yemeksepeti Courier Hub: pick up hot food delivery orders
+      if (nearLocation.kind === 'yemeksepeti') {
+        if (!activeVeh) {
+          soundEngine.playClick();
+          showToast(
+            'Önce kapıdaki S1000RR, R6 veya otomobiline bin; sonra sıcak Yemeksepeti paketi al!'
+          );
+          return;
+        }
+        if (activeVeh.hasCargo && activeVeh.cargoType === 'food_order') {
+          soundEngine.playClick();
+          showToast(
+            'Sıcak sipariş zaten yüklü! Yenişehir Merkez, Tarım Tarlaları veya Belediye Meydanına teslim et.'
+          );
+          return;
+        }
+        activeVeh.hasCargo = true;
+        activeVeh.cargoType = 'food_order';
+        spawnParticleBurst(activeVeh.x, activeVeh.y, 14, 16, '#DB2777', 70, 3.8, 0.55);
+        soundEngine.playCashReward();
+        showToast(
+          'Yemeksepeti sıcak paket yüklendi! Yenişehir Merkez, Tarlalar veya Belediye Meydanına hızlı teslim et.'
+        );
+        return;
+      }
+
+      // 5E. Deliver Yemeksepeti food order
+      if (
+        activeVeh?.hasCargo &&
+        activeVeh.cargoType === 'food_order' &&
+        (nearLocation.kind === 'yenisehir' ||
+          nearLocation.kind === 'field' ||
+          nearLocation.kind === 'municipality' ||
+          nearLocation.kind === 'park')
+      ) {
+        activeVeh.hasCargo = false;
+        activeVeh.cargoType = 'none';
+        spawnParticleBurst(activeVeh.x, activeVeh.y, 16, 18, '#DB2777', 85, 4.2, 0.65);
+        soundEngine.playMissionSuccess();
+
+        const isBike =
+          activeVeh.type === 'bmw_s1000rr' ||
+          activeVeh.type === 'yamaha_r7' ||
+          activeVeh.type === 'yamaha_r6' ||
+          activeVeh.type === 'motor';
+        const isMerkezDrop =
+          nearLocation.kind === 'municipality' || nearLocation.kind === 'park';
+        const basePay = isMerkezDrop ? 2150 : 1650;
+        const payout = Math.round(basePay * (isBike ? 1.18 : 1.0));
+        const rep = isMerkezDrop ? 50 : 38;
+        onMissionReward(
+          payout,
+          rep,
+          `Yemeksepeti teslimatı: ${nearLocation.name} (+${formatTurkishCash(payout)})`
+        );
+        showToast(
+          `Yemeksepeti teslimatı tamamlandı! +${formatTurkishCash(payout)}${isBike ? ' (Hızlı Kurye Bonusu)' : ''}`
+        );
+        return;
+      }
+
+      if (nearLocation.kind === 'power_plant') {
+        soundEngine.playClick();
+        showToast(
+          'Termik Santrale Toprak ve Agrega Ocağından ekskavatör & damperli kamyonla yük getir!'
+        );
+        return;
+      }
+
+      if (nearLocation.kind === 'yenisehir') {
+        soundEngine.playCashReward();
+        const ysCash = Math.round(950 * roleDef.rewardMultiplier);
+        onMissionReward(ysCash, 30, `Yenişehir Sanayi & Liman kontrolü (+${formatTurkishCash(ysCash)})`);
+        showToast(`Yenişehir Sanayi & Liman: +${formatTurkishCash(ysCash)} kazanıldı`);
+        return;
+      }
+
       if (nearLocation.roleOwnerId) {
         if (nearLocation.roleOwnerId === profile.selectedRole) {
           soundEngine.playMissionSuccess();
@@ -1152,10 +1378,13 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     const w = worldRef.current;
     const def = getVehicleById(vehicleId);
     const customColor = profile.vehicleCustomizations?.[vehicleId]?.color;
+    const isCarOrSuv = def.vehicleClass === 'car' || def.vehicleClass === 'suv';
+    const customBodyKit = isCarOrSuv ? (profile.vehicleCustomizations?.[vehicleId]?.bodyKit ?? 0) : 0;
     const mainVeh = w.vehicles.find((v) => v.id === 'veh_player_main');
     if (mainVeh) {
       mainVeh.type = vehicleId;
       mainVeh.color = customColor || def.colorPrimary;
+      mainVeh.bodyKit = customBodyKit;
       mainVeh.x = 1320;
       mainVeh.y = 1860;
       mainVeh.z = 0;
@@ -1270,6 +1499,8 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     let rafId = 0;
     let lastTime = performance.now();
     let hudTick = 0;
+    let lastSurface = 'asphalt';
+    let lastBumpMs = 0;
 
     const loop = (now: number) => {
       rafId = requestAnimationFrame(loop);
@@ -1302,7 +1533,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         p.attackTimer = Math.max(0, p.attackTimer - dt);
         p.hitTimer = Math.max(0, p.hitTimer - dt);
         p.muzzleFlashTimer = Math.max(0, p.muzzleFlashTimer - dt);
-        w.camera.shake = Math.max(0, w.camera.shake - dt * 2.5);
+        w.camera.shake = Math.max(0, w.camera.shake - dt * 4.5);
         w.sirenCooldown = Math.max(0, w.sirenCooldown - dt);
         w.policeShotCooldown = Math.max(0, w.policeShotCooldown - dt);
         if (p.attackTimer === 0) {
@@ -1391,17 +1622,32 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           if (veh && veh.isAircraft) {
             // Flyable Aircraft Simulation
             const airDef = getAircraftById(veh.type);
+            const isFighter =
+              veh.type === 'plane_f35' ||
+              veh.type === 'plane_kaan' ||
+              veh.type === 'plane_f16' ||
+              veh.type === 'plane_fighter';
+            const isWidebody =
+              veh.type === 'plane_a380' ||
+              veh.type === 'plane_b787' ||
+              veh.type === 'plane_cargo' ||
+              veh.type === 'plane_airliner';
+            const isTrainer = veh.type === 'plane_hurkus';
             const maxAirSpd = airDef.maxSpeed;
+            const maxCeiling = isFighter ? 360 : isWidebody ? 310 : 280;
+            const climbRate = isFighter ? 102 : isTrainer ? 82 : isWidebody ? 56 : 68;
+            const maxBank = isFighter ? 0.54 : isWidebody ? 0.24 : isTrainer ? 0.44 : 0.36;
+            const rollBlend = isFighter ? 8.5 : isWidebody ? 3.2 : 6.0;
 
             if (gas) {
-              p.speed = Math.min(maxAirSpd, p.speed + airDef.acceleration * dt);
+              p.speed = Math.min(maxAirSpd, p.speed + airDef.acceleration * (isFighter ? 1.12 : 1) * dt);
             } else if (brake) {
-              const minSpd = veh.z > 4 ? 140 : -75;
-              p.speed = Math.max(minSpd, p.speed - airDef.acceleration * 1.15 * dt);
+              const minSpd = veh.z > 4 ? (isWidebody ? 155 : 135) : -75;
+              p.speed = Math.max(minSpd, p.speed - airDef.acceleration * (isWidebody ? 0.95 : 1.18) * dt);
             } else {
-              const glideFloor = veh.z > 5 ? 165 : 0;
+              const glideFloor = veh.z > 5 ? (isWidebody ? 185 : isFighter ? 200 : 165) : 0;
               if (p.speed > glideFloor) {
-                p.speed = Math.max(glideFloor, p.speed - 45 * dt);
+                p.speed = Math.max(glideFloor, p.speed - (isWidebody ? 36 : 45) * dt);
               } else {
                 p.speed *= Math.pow(0.35, dt);
               }
@@ -1411,14 +1657,38 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             if (Math.abs(p.speed) > 12) {
               p.angle += steer * airDef.turnRate * dt;
             }
-            veh.roll = steer * 0.36 * Math.min(1, p.speed / 180);
+            const targetRoll = steer * maxBank * Math.min(1, p.speed / 180);
+            veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * rollBlend);
+
+            // Fighter jet afterburner vapor trail at high throttle
+            if (
+              isFighter &&
+              gas &&
+              p.speed > 260 &&
+              Math.random() < 0.55 &&
+              w.particles.length < 160
+            ) {
+              w.particles.push({
+                id: `jet_${Math.random().toString(36).slice(2, 8)}`,
+                x: p.x - Math.cos(p.angle) * 28 + (Math.random() - 0.5) * 4,
+                y: p.y - Math.sin(p.angle) * 28 + (Math.random() - 0.5) * 4,
+                z: veh.z + 2,
+                vx: -Math.cos(p.angle) * 35,
+                vy: -Math.sin(p.angle) * 35,
+                vz: 2,
+                life: 0.35,
+                maxLife: 0.35,
+                size: 4.5,
+                color: veh.type === 'plane_kaan' || veh.type === 'plane_f35' ? '#60A5FA' : '#FDBA74',
+              });
+            }
 
             if (climb && p.speed >= airDef.takeoffSpeed * 0.72) {
-              veh.z = Math.min(280, veh.z + 68 * dt);
-              veh.pitch = 0.22;
+              veh.z = Math.min(maxCeiling, veh.z + climbRate * dt);
+              veh.pitch += ((isFighter ? 0.28 : isWidebody ? 0.17 : 0.22) - veh.pitch) * Math.min(1, dt * 5);
             } else if (descend && veh.z > 0) {
-              veh.z = Math.max(0, veh.z - 62 * dt);
-              veh.pitch = -0.18;
+              veh.z = Math.max(0, veh.z - (climbRate * 0.92) * dt);
+              veh.pitch += ((isWidebody ? -0.14 : -0.19) - veh.pitch) * Math.min(1, dt * 5);
               if (veh.z === 0 && !veh.gearDown) {
                 veh.gearDown = true;
               }
@@ -1445,57 +1715,121 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             veh.y = p.y;
             veh.angle = p.angle;
             veh.speed = p.speed;
+
+            // Live Aircraft Turbine / Afterburner / Propeller Audio
+            const isPropAircraft =
+              veh.type === 'plane_prop' ||
+              veh.type === 'plane_crop' ||
+              veh.type === 'plane_stunt' ||
+              veh.type === 'plane_seaplane' ||
+              veh.type === 'plane_twin' ||
+              veh.type === 'plane_glider' ||
+              veh.type === 'plane_bush' ||
+              veh.type === 'plane_vintage' ||
+              veh.type === 'plane_rescue' ||
+              veh.type === 'plane_fire' ||
+              veh.type === 'plane_hurkus';
+            soundEngine.updateVehicleAudio({
+              kind: isFighter ? 'fighter' : isPropAircraft ? 'prop_plane' : 'airliner',
+              speedRatio: Math.abs(p.speed) / Math.max(120, maxAirSpd),
+              throttle: gas,
+              engineLevel: 1,
+            });
           } else if (veh) {
-            // Ground Vehicle Physics with Upgrades, Suspension Pitch, Two-Wheel Lean, Slope & Collisions
+            // Realistic Ground Vehicle Physics:
+            // Lateral Tire-Slip / Drift Velocity (vx, vy), 6-Gear Torque Curve, Weight Transfer & Speed-Sensitive Steering
             const vehDef = getVehicleById(veh.type);
-            const cust = curProfile.vehicleCustomizations?.[vehDef.id];
-            const engineMult = 1 + ((cust?.engineLevel ?? 1) - 1) * 0.14;
-            const brakeMult = 1 + ((cust?.brakeLevel ?? 1) - 1) * 0.18;
-            const handlingMult = 1 + ((cust?.handlingLevel ?? 1) - 1) * 0.13;
+            const isCarOrSuv = vehDef.vehicleClass === 'car' || vehDef.vehicleClass === 'suv';
+            const cust = isCarOrSuv ? curProfile.vehicleCustomizations?.[vehDef.id] : undefined;
+            const engineLvl = isCarOrSuv ? (cust?.engineLevel ?? 1) : 1;
+            const engineMult = isCarOrSuv ? 1 + (engineLvl - 1) * 0.2 : 1;
+            const brakeMult = isCarOrSuv ? 1 + ((cust?.brakeLevel ?? 1) - 1) * 0.18 : 1;
+            const handlingMult = isCarOrSuv ? 1 + ((cust?.handlingLevel ?? 1) - 1) * 0.13 : 1;
 
             const surface = getTerrainSurface(p.x, p.y);
             const surfPhys = getSurfacePhysics(surface);
             const slope = getTerrainSlope(p.x, p.y);
-            const slopeAlong = Math.cos(p.angle) * slope.gx + Math.sin(p.angle) * slope.gy;
+            const fwdX = Math.cos(p.angle);
+            const fwdY = Math.sin(p.angle);
+            const rightX = -fwdY;
+            const rightY = fwdX;
+            const slopeAlong = fwdX * slope.gx + fwdY * slope.gy;
             const handbrake = w.driftPressed || w.keys.has(' ');
 
-            const healthFactor = veh.health < 45 ? 0.65 : 1.0;
-            const maxSpd =
-              vehDef.maxSpeed * engineMult * roleDef.speedBonus * surfPhys.speedMultiplier * healthFactor;
-            const effAccel = vehDef.acceleration * engineMult * (1450 / Math.max(220, vehDef.mass)) * surfPhys.grip;
+            // Initialize / decompose world velocity into forward & lateral tire axes
+            let vx = veh.vx ?? fwdX * p.speed;
+            let vy = veh.vy ?? fwdY * p.speed;
+            let fwdVel = vx * fwdX + vy * fwdY;
+            let latVel = vx * rightX + vy * rightY;
 
+            const healthFactor = veh.health < 45 ? 0.65 : 1.0;
+            const isFarmHeavy =
+              vehDef.bodyStyle === 'tractor' || vehDef.bodyStyle === 'harvester';
+            const isHarvester = vehDef.bodyStyle === 'harvester';
+            const offRoadSurface = surface === 'dirt' || surface === 'grass';
+            const farmSpeedBonus = isFarmHeavy && offRoadSurface ? 1.18 : 1.0;
+            const farmGripBonus = isFarmHeavy && offRoadSurface ? 1.38 : 1.0;
+            const maxSpd =
+              vehDef.maxSpeed *
+              engineMult *
+              roleDef.speedBonus *
+              (isFarmHeavy && offRoadSurface ? Math.max(0.95, surfPhys.speedMultiplier * farmSpeedBonus) : surfPhys.speedMultiplier) *
+              healthFactor;
+            const speedRatio = Math.min(1.0, Math.abs(fwdVel) / Math.max(120, maxSpd));
+
+            // Automatic 6-gear torque multiplier (high low-end diesel torque for tractors & harvesters)
+            const gearCurve = isFarmHeavy
+              ? 1.58 - 0.62 * Math.pow(speedRatio, 1.15)
+              : 1.32 - 0.52 * Math.pow(speedRatio, 1.35);
+            const isTwoWheeler =
+              vehDef.vehicleClass === 'motorcycle' || vehDef.vehicleClass === 'bicycle';
+            const massFactor = isTwoWheeler
+              ? 1.18
+              : isFarmHeavy
+                ? 0.92
+                : Math.min(1.38, Math.max(0.58, 1380 / Math.max(240, vehDef.mass)));
+            const effGrip = Math.min(1.25, surfPhys.grip * farmGripBonus);
+            const effAccel = vehDef.acceleration * engineMult * massFactor * gearCurve * effGrip;
+
+            const prevFwdVel = fwdVel;
             if (gas && !handbrake) {
-              p.speed = Math.min(maxSpd, p.speed + effAccel * dt);
-              veh.pitch += (vehDef.suspensionTravel * 0.045 - veh.pitch) * Math.min(1, dt * 7);
+              fwdVel = Math.min(maxSpd, fwdVel + effAccel * dt);
             } else if (handbrake) {
-              p.speed *= Math.pow(0.28, dt);
-              veh.pitch += (-vehDef.suspensionTravel * 0.055 - veh.pitch) * Math.min(1, dt * 8);
+              fwdVel *= Math.pow(surface === 'dirt' ? 0.42 : 0.36, dt);
             } else if (brake) {
-              if (p.speed > 10) {
-                p.speed = Math.max(0, p.speed - vehDef.braking * brakeMult * surfPhys.grip * dt);
-                veh.pitch += (-vehDef.suspensionTravel * 0.065 - veh.pitch) * Math.min(1, dt * 9);
+              if (fwdVel > 14) {
+                fwdVel = Math.max(0, fwdVel - vehDef.braking * brakeMult * effGrip * dt);
               } else {
-                p.speed = Math.max(-135, p.speed - effAccel * 0.9 * dt);
-                veh.pitch += (-vehDef.suspensionTravel * 0.035 - veh.pitch) * Math.min(1, dt * 7);
+                fwdVel = Math.max(isFarmHeavy ? -105 : -135, fwdVel - effAccel * 0.68 * dt);
               }
             } else {
-              p.speed *= Math.pow(surfPhys.drag, dt);
-              if (Math.abs(p.speed) < 3) p.speed = 0;
-              veh.pitch *= Math.pow(0.05, dt);
+              // Natural rolling resistance + light engine braking
+              fwdVel *= Math.pow(surfPhys.drag * (isFarmHeavy ? 0.78 : 0.88), dt);
+              if (Math.abs(fwdVel) < 2.8) fwdVel = 0;
             }
 
-            // Uphill drag / downhill acceleration
-            p.speed -= slopeAlong * 195 * dt;
+            // Uphill drag / downhill acceleration (heavy diesel tractors pull uphill effortlessly)
+            fwdVel -= slopeAlong * (isFarmHeavy ? 92 : 205) * dt;
 
+            // Speed-sensitive steering (agile low-speed turning, composed stability at highway speeds)
             let steerVal = 0;
-            const driftBoost = handbrake && Math.abs(p.speed) > 90 ? 1.44 : 1.0;
+            const driftSteerBoost = handbrake && Math.abs(fwdVel) > 85 ? 1.48 : 1.0;
             if (curRenderMode === '3d') {
-              // Steering ONLY turns vehicle; camera yaw remains independent!
               steerVal = Math.abs(sx) > 0.08 ? sx : 0;
-              const speedFactor = Math.min(1, Math.abs(p.speed) / 70 + 0.3);
-              const revDir = p.speed < -5 ? -1 : 1;
-              const steerGrip = Math.min(1.2, vehDef.grip * handlingMult * surfPhys.grip);
-              p.angle += steerVal * vehDef.handling * 0.9 * speedFactor * steerGrip * revDir * driftBoost * dt;
+              const lowSpeedAuthority = Math.min(1, Math.abs(fwdVel) / 68 + 0.24);
+              const highSpeedDamp = 1 - Math.min(0.36, speedRatio * 0.34);
+              const revDir = fwdVel < -6 ? -1 : 1;
+              const steerGrip = Math.min(1.28, vehDef.grip * handlingMult * surfPhys.grip);
+              p.angle +=
+                steerVal *
+                vehDef.handling *
+                0.92 *
+                lowSpeedAuthority *
+                highSpeedDamp *
+                steerGrip *
+                revDir *
+                driftSteerBoost *
+                dt;
             } else {
               const worldInput = isoVectorToWorld(sx, sy);
               if (Math.hypot(worldInput.wx, worldInput.wy) > 0.14) {
@@ -1504,50 +1838,113 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
                 while (diff > Math.PI) diff -= Math.PI * 2;
                 while (diff < -Math.PI) diff += Math.PI * 2;
                 steerVal = Math.max(-1, Math.min(1, diff * 2));
-                p.angle += diff * Math.min(1, vehDef.handling * handlingMult * driftBoost * dt * 2.1);
-                if (!gas && !brake && !handbrake && Math.abs(p.speed) < 120) {
-                  p.speed = Math.min(maxSpd * 0.72, p.speed + effAccel * 0.75 * dt);
+                p.angle += diff * Math.min(1, vehDef.handling * handlingMult * driftSteerBoost * dt * 2.1);
+                if (!gas && !brake && !handbrake && Math.abs(fwdVel) < 120) {
+                  fwdVel = Math.min(maxSpd * 0.72, fwdVel + effAccel * 0.75 * dt);
                 }
               }
             }
 
-            // Tire smoke & dirt dust particles on drift / off-road
+            // Recompute rotated basis so lateral slip naturally creates realistic drift slides!
+            const nFwdX = Math.cos(p.angle);
+            const nFwdY = Math.sin(p.angle);
+            const nRightX = -nFwdY;
+            const nRightY = nFwdX;
+
+            // Transfer momentum across old/new heading when turning or drifting
+            const worldVxPre = fwdX * fwdVel + rightX * latVel;
+            const worldVyPre = fwdY * fwdVel + rightY * latVel;
+            fwdVel = worldVxPre * nFwdX + worldVyPre * nFwdY;
+            latVel = worldVxPre * nRightX + worldVyPre * nRightY;
+
+            // Lateral tire grip damping (low grip on handbrake/dirt = smooth controlled power slides)
+            const tireGrip = handbrake
+              ? 1.75
+              : surface === 'dirt' || surface === 'grass' || surface === 'rock'
+                ? 4.2 * surfPhys.grip * vehDef.grip
+                : 8.6 * handlingMult * vehDef.grip;
+            latVel *= Math.exp(-tireGrip * dt);
+            if (Math.abs(latVel) < 0.8) latVel = 0;
+
+            // Weight transfer pitch (squat under hard acceleration, dive under hard braking)
+            const accelDelta = (fwdVel - prevFwdVel) / Math.max(0.016, dt);
+            const targetPitch = Math.max(
+              -0.085,
+              Math.min(0.075, (accelDelta / 920) * vehDef.suspensionTravel * 0.085)
+            );
+            veh.pitch += (targetPitch - veh.pitch) * Math.min(1, dt * 8.5);
+
+            // Lateral G-force body roll (deep lean for superbikes, crisp chassis roll for cars)
+            const slipIntensity = Math.min(1.4, Math.abs(latVel) / 145);
+            if (isTwoWheeler) {
+              const targetRoll = -steerVal * (0.48 + slipIntensity * 0.08) * Math.min(1, Math.abs(fwdVel) / 135);
+              veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 8.5);
+            } else {
+              const targetRoll =
+                (steerVal * 0.052 + (latVel / 420) * 0.055) *
+                vehDef.suspensionTravel *
+                Math.min(1, Math.abs(fwdVel) / 140 + 0.15);
+              veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 7.5);
+            }
+
+            // Harvester chaff & golden wheat dust particles when working over Yenişehir fields
+            const onCropField = YENISEHIR_FIELDS.some(
+              (f) => p.x >= f.x && p.x <= f.x + f.w && p.y >= f.y && p.y <= f.y + f.h
+            );
             if (
-              Math.abs(p.speed) > 95 &&
-              ((handbrake && Math.abs(steerVal) > 0.2) || surface === 'dirt') &&
-              Math.random() < 0.45 &&
+              isHarvester &&
+              onCropField &&
+              Math.abs(fwdVel) > 22 &&
+              Math.random() < 0.72 &&
+              w.particles.length < 160
+            ) {
+              w.particles.push({
+                id: `chaff_${Math.random().toString(36).slice(2, 8)}`,
+                x: p.x + nFwdX * 18 + (Math.random() - 0.5) * 28,
+                y: p.y + nFwdY * 18 + (Math.random() - 0.5) * 28,
+                z: 4,
+                vx: (Math.random() - 0.5) * 32 - nFwdX * 22,
+                vy: (Math.random() - 0.5) * 32 - nFwdY * 22,
+                vz: 18 + Math.random() * 18,
+                life: 0.6,
+                maxLife: 0.6,
+                size: 5.5,
+                color: Math.random() < 0.6 ? '#EAB308' : '#A16207',
+              });
+            }
+
+            // Tire smoke & dirt dust particles on slip, drift, or off-road
+            if (
+              Math.abs(fwdVel) > (isFarmHeavy ? 42 : 80) &&
+              (Math.abs(latVel) > 48 ||
+                (handbrake && Math.abs(steerVal) > 0.2) ||
+                surface === 'dirt' ||
+                (isFarmHeavy && onCropField)) &&
+              Math.random() < (Math.abs(latVel) > 65 ? 0.65 : 0.4) &&
               w.particles.length < 150
             ) {
-              const dustColor = surface === 'dirt' ? '#9A7B56' : '#CBD5E1';
+              const dustColor = surface === 'dirt' || onCropField ? '#9A7B56' : '#CBD5E1';
               w.particles.push({
                 id: `skid_${Math.random().toString(36).slice(2, 8)}`,
-                x: p.x - Math.cos(p.angle) * 18 + (Math.random() - 0.5) * 10,
-                y: p.y - Math.sin(p.angle) * 18 + (Math.random() - 0.5) * 10,
+                x: p.x - nFwdX * 18 + (Math.random() - 0.5) * 10,
+                y: p.y - nFwdY * 18 + (Math.random() - 0.5) * 10,
                 z: 2,
                 vx: (Math.random() - 0.5) * 28,
                 vy: (Math.random() - 0.5) * 28,
                 vz: 14 + Math.random() * 14,
                 life: 0.45,
                 maxLife: 0.45,
-                size: 4.5,
+                size: isFarmHeavy ? 6.0 : 4.5,
                 color: dustColor,
               });
             }
 
-            // Realistic lean for motorcycles & bicycles, subtle body roll for cars/SUVs
-            if (vehDef.vehicleClass === 'motorcycle' || vehDef.vehicleClass === 'bicycle') {
-              const targetRoll = -steerVal * 0.42 * Math.min(1, Math.abs(p.speed) / 145);
-              veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 8);
-            } else {
-              const targetRoll = steerVal * (handbrake ? 0.09 : 0.055) * vehDef.suspensionTravel * Math.min(1, Math.abs(p.speed) / 180);
-              veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * 7);
-            }
-
-            const prevSpeed = Math.abs(p.speed);
-            const nx = p.x + Math.cos(p.angle) * p.speed * dt;
-            const ny = p.y + Math.sin(p.angle) * p.speed * dt;
-            const vehRadius =
-              vehDef.vehicleClass === 'bicycle' || vehDef.vehicleClass === 'motorcycle' ? 14 : 22;
+            vx = nFwdX * fwdVel + nRightX * latVel;
+            vy = nFwdY * fwdVel + nRightY * latVel;
+            const prevSpeed = Math.hypot(vx, vy);
+            const nx = p.x + vx * dt;
+            const ny = p.y + vy * dt;
+            const vehRadius = isTwoWheeler ? 14 : 22;
             const col = resolveBuildingCollisions(nx, ny, vehRadius, 0);
             if (col.hit) {
               if (prevSpeed > 110) {
@@ -1556,17 +1953,65 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
                 veh.health = Math.max(5, veh.health - Math.round(7 + impactRatio * 20));
                 applyPlayerDamage(Math.round(3 + impactRatio * 12));
               }
-              p.speed *= -0.25;
+              vx *= -0.25;
+              vy *= -0.25;
+              fwdVel *= -0.25;
+              latVel *= -0.15;
             }
 
+            p.speed = fwdVel;
             p.x = col.x;
             p.y = col.y;
             p.z = 0;
             veh.x = p.x;
             veh.y = p.y;
             veh.z = 0;
+            veh.vx = vx;
+            veh.vy = vy;
             veh.angle = p.angle;
             veh.speed = p.speed;
+
+            // Live Vehicle Engine / Turbo / Exhaust Crackle & Speed-Bump Audio
+            const audioKind =
+              vehDef.vehicleClass === 'bicycle'
+                ? 'bicycle'
+                : vehDef.vehicleClass === 'motorcycle'
+                  ? 'bike'
+                  : vehDef.bodyStyle === 'harvester'
+                    ? 'harvester'
+                    : vehDef.bodyStyle === 'tractor' ||
+                        veh.type === 'ekskavator' ||
+                        veh.type === 'damperli_kamyon' ||
+                        veh.type === 'forklift'
+                      ? 'tractor'
+                      : veh.type === 'bmw_m3' ||
+                          veh.type === 'coupe' ||
+                          veh.type === 'sport' ||
+                          engineLvl >= 2
+                        ? 'car_super'
+                        : 'car_stock';
+            soundEngine.updateVehicleAudio({
+              kind: audioKind,
+              speedRatio: Math.abs(fwdVel) / Math.max(120, maxSpd),
+              throttle: gas,
+              engineLevel: engineLvl,
+              hasTurbo:
+                veh.type === 'mf_6s' ||
+                veh.type === 'nh_t110' ||
+                veh.type === 'damperli_kamyon' ||
+                (isCarOrSuv && engineLvl >= 2),
+            });
+
+            // Realistic double-axle suspension thump on asphalt->rough transitions or speed bumps
+            const roughSurf = surface === 'dirt' || surface === 'grass' || surface === 'rock';
+            const enteredRough = lastSurface === 'asphalt' && roughSurf;
+            const periodicRoughBump =
+              roughSurf && now - lastBumpMs > 2800 && Math.random() < dt * 0.45;
+            if ((enteredRough || periodicRoughBump) && Math.abs(fwdVel) > 95 && now - lastBumpMs > 1600) {
+              lastBumpMs = now;
+              soundEngine.playSpeedBump(Math.min(1, Math.abs(fwdVel) / 260));
+            }
+            lastSurface = surface;
 
             // Vehicle-to-Vehicle Collisions
             for (const other of w.vehicles) {
@@ -1618,9 +2063,17 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             }
           }
         } else {
-          // On-Foot Movement + Jump Gravity (Camera-Relative in 3D, Screen-Relative in 2D)
+          // On-Foot Movement + Continuous Bounce / Jump while Walking & Running
+          const jumpHeld = w.keys.has(' ');
+          if (jumpHeld && p.z <= 0.6 && p.stamina >= 3) {
+            const runningNow = p.speed > 125;
+            p.vz = runningNow ? 182 : 164;
+            p.z = 1;
+            p.stamina = Math.max(0, p.stamina - 3);
+            soundEngine.playJump();
+          }
           if (p.z > 0 || p.vz !== 0) {
-            p.vz -= 450 * dt;
+            p.vz -= 420 * dt;
             p.z += p.vz * dt;
             if (p.z <= 0) {
               p.z = 0;
@@ -1628,8 +2081,9 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             }
           }
 
+          const sprintKey = w.keys.has('shift') || inputMag > 0.88;
           const footSpeed =
-            165 *
+            (sprintKey ? 215 : 165) *
             roleDef.speedBonus *
             (energyRef.current > 15 ? 1.0 : 0.78);
 
@@ -1656,7 +2110,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
 
               const speedScaled = footSpeed * Math.min(1, inputMag);
               p.speed = speedScaled;
-              p.walkPhase += dt * 11;
+              p.walkPhase += dt * (sprintKey ? 14 : 11);
               const col = resolveBuildingCollisions(
                 p.x + moveX * speedScaled * dt,
                 p.y + moveY * speedScaled * dt,
@@ -1677,7 +2131,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
               const nyDir = worldInput.wy / mag;
               p.angle = Math.atan2(nyDir, nxDir);
               p.speed = footSpeed * Math.min(1, inputMag);
-              p.walkPhase += dt * 11;
+              p.walkPhase += dt * (sprintKey ? 14 : 11);
               const col = resolveBuildingCollisions(
                 p.x + nxDir * p.speed * dt,
                 p.y + nyDir * p.speed * dt,
@@ -2133,24 +2587,44 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             ? getAircraftById(activeVeh.type).name
             : getVehicleById(activeVeh.type).name
           : 'Yaya';
+        const vehPower = activeVeh
+          ? activeVeh.isAircraft
+            ? getAircraftById(activeVeh.type).powerLabel ?? ''
+            : (() => {
+                const vDef = getVehicleById(activeVeh.type);
+                if (!vDef.horsePower) return vDef.vehicleClass === 'bicycle' ? 'Pedal' : '';
+                const isCarOrSuv = vDef.vehicleClass === 'car' || vDef.vehicleClass === 'suv';
+                const engLvl = isCarOrSuv
+                  ? (curProfile.vehicleCustomizations?.[vDef.id]?.engineLevel ?? 1)
+                  : 1;
+                const tunedHp = Math.round(vDef.horsePower * (1 + (engLvl - 1) * 0.2));
+                return `${tunedHp} HP`;
+              })()
+          : '';
 
         const distInfo = w.activeInteriorId
           ? INTERIORS[w.activeInteriorId].name
-          : p.y > 2600
-            ? p.x > 2900
-              ? 'Mermer & Dağ Yolu'
-              : p.x > 2100
-                ? 'Hayvan Çiftliği'
-                : 'Kır Tarlası & Çiftlik'
-            : p.x >= AIRPORT_BOUNDS.xMin && p.y <= AIRPORT_BOUNDS.yMax
-              ? 'Tez Uluslararası Havalimanı'
-              : p.x < 950 && p.y > 1400
-                ? 'Pazar & Sağlık Ocağı'
-                : p.x > 1400 && p.y < 950
-                  ? 'Oto Galeri & Akaryakıt'
-                  : p.x > 1250 && p.y > 1550
-                    ? 'Erdem Oto Servis & Bayi'
-                    : 'Belediye & Merkez Çarşı';
+          : p.x >= YENISEHIR_BOUNDS.xMin && p.y >= YENISEHIR_BOUNDS.yMin
+            ? Math.hypot(p.x - YEMEKSEPETI_BOUNDS.x, p.y - YEMEKSEPETI_BOUNDS.y) < 340
+              ? 'Yemeksepeti Dağıtım Merkezi'
+              : 'Yenişehir Sanayi & Liman'
+            : p.x >= 5050 && p.y >= 3120 && p.y <= 3940
+              ? 'Yenişehir Tarım Tarlaları'
+              : p.y > 2600
+                ? p.x > 2900
+                  ? 'Mermer & Dağ Yolu'
+                  : p.x > 2100
+                    ? 'Hayvan Çiftliği'
+                    : 'Kır Tarlası & Çiftlik'
+                : p.x >= AIRPORT_BOUNDS.xMin && p.y <= AIRPORT_BOUNDS.yMax
+                  ? 'Tez Uluslararası Havalimanı'
+                  : p.x < 950 && p.y > 1400
+                    ? 'Pazar & Sağlık Ocağı'
+                    : p.x > 1400 && p.y < 950
+                      ? 'Oto Galeri & Akaryakıt'
+                      : p.x > 1250 && p.y > 1550
+                        ? 'Erdem Oto Servis & Bayi'
+                        : 'Belediye & Merkez Çarşı';
 
         const bCount = Object.values(basketRef.current).reduce((s, q) => s + (q || 0), 0);
         const curWeapon = curProfile.selectedWeapon ?? 'yumruk';
@@ -2162,6 +2636,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           isAircraft: Boolean(activeVeh?.isAircraft),
           inVehicle: p.inVehicle,
           vehicleName: vehName,
+          vehiclePower: vehPower,
           vehicleHealth: activeVeh ? activeVeh.health : 100,
           activeMission: w.activeMission,
           stepIndex: w.stepIndex,
@@ -2216,10 +2691,16 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           }
         }
       }
+      if (anyPaused || !p.inVehicle || !p.vehicleId || w.activeInteriorId) {
+        soundEngine.stopVehicleAudio();
+      }
     };
 
     rafId = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      soundEngine.stopVehicleAudio();
+    };
   }, []);
 
   // Left Virtual Joystick Pointer Handlers
@@ -2334,16 +2815,35 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         />
       )}
 
-      {/* Top-Left Minimap Radar */}
+      {/* Top-Left Expandable Minimap Radar */}
       {!activeInteriorIdUI && (
-        <div className="absolute top-14 left-3 sm:left-4 z-20 pointer-events-none">
-          <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border-2 border-[#E5A93C]/50 bg-[#0E1116]/95 shadow-xl">
-            <canvas ref={minimapRef} width={120} height={120} className="w-full h-full" />
-          </div>
-          <div className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-slate-200 bg-[#0E1116]/85 px-2 py-0.5 rounded-md border border-white/10">
+        <div className="absolute top-14 left-3 sm:left-4 z-20">
+          <button
+            type="button"
+            onClick={() => setMinimapExpanded((prev) => !prev)}
+            title="Haritayı Büyüt / Küçült"
+            className={`block rounded-2xl overflow-hidden border-2 border-[#E5A93C]/65 bg-[#0E1116]/95 shadow-xl transition-all duration-150 ${
+              minimapExpanded
+                ? 'w-48 h-48 sm:w-56 sm:h-56'
+                : 'w-28 h-28 sm:w-32 sm:h-32'
+            }`}
+          >
+            <canvas ref={minimapRef} width={220} height={220} className="w-full h-full" />
+          </button>
+          <div className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-slate-200 bg-[#0E1116]/85 px-2 py-0.5 rounded-md border border-white/10 pointer-events-none">
             <Compass className="w-3 h-3 text-[#E5A93C]" />
-            <span className="truncate max-w-[110px]">
-              {currentStep?.locationName ?? 'Serbest'}
+            <span className="truncate max-w-[140px]">
+              {(() => {
+                const av = worldRef.current.vehicles.find(
+                  (v) => v.id === worldRef.current.player.vehicleId
+                );
+                if (av?.hasCargo) {
+                  return av.cargoType === 'food_order'
+                    ? 'Yemeksepeti: Teslim Et'
+                    : 'Yüklü: Teslim Et';
+                }
+                return currentStep?.locationName ?? 'Serbest';
+              })()}
             </span>
           </div>
         </div>
@@ -2524,7 +3024,10 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
               )}
               <button
                 type="button"
-                onClick={handleJump}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  handleJump();
+                }}
                 aria-label="Zıpla"
                 className="w-13 h-13 sm:w-16 sm:h-16 rounded-2xl bg-sky-700/90 border border-sky-400/50 text-white font-bold text-xs flex flex-col items-center justify-center active:scale-95 transition-transform shadow-lg"
               >
@@ -2767,6 +3270,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           interiorId={buildingModalId}
           playerCash={profile.cash}
           unlockedVehicles={profile.unlockedVehicles}
+          rentedVehicles={profile.rentedVehicles ?? []}
           selectedVehicle={profile.selectedVehicle}
           unlockedWeapons={profile.unlockedWeapons ?? ['yumruk']}
           selectedWeapon={profile.selectedWeapon ?? 'yumruk'}
@@ -2789,6 +3293,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             showToast(`${getProductById(pid).name} çantana eklendi!`);
           }}
           onSpawnGarageVehicle={handleSpawnGarageVehicle}
+          onRentVehicle={onRentVehicle}
           onPurchaseVehicle={onPurchaseVehicle}
           onCustomizeVehicle={onCustomizeVehicle}
           onRepairVehicle={handleRepairActiveVehicle}
@@ -2853,24 +3358,74 @@ function renderMinimap(
     (BAY_BOUNDS.yMax - BAY_BOUNDS.yMin) * scale
   );
 
-  // Urban Roads
+  // Quarry Pit & Power Plant Pad
+  ctx.fillStyle = '#6B4A2E';
+  ctx.fillRect(
+    QUARRY_BOUNDS.xMin * scale,
+    QUARRY_BOUNDS.yMin * scale,
+    (QUARRY_BOUNDS.xMax - QUARRY_BOUNDS.xMin) * scale,
+    (QUARRY_BOUNDS.yMax - QUARRY_BOUNDS.yMin) * scale
+  );
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(
+    POWER_PLANT_BOUNDS.xMin * scale,
+    POWER_PLANT_BOUNDS.yMin * scale,
+    (POWER_PLANT_BOUNDS.xMax - POWER_PLANT_BOUNDS.xMin) * scale,
+    (POWER_PLANT_BOUNDS.yMax - POWER_PLANT_BOUNDS.yMin) * scale
+  );
+
+  // 2nd City: Yenişehir Sanayi & Liman Basin & Roads
+  ctx.fillStyle = '#141C28';
+  ctx.fillRect(
+    YENISEHIR_BOUNDS.xMin * scale,
+    YENISEHIR_BOUNDS.yMin * scale,
+    (YENISEHIR_BOUNDS.xMax - YENISEHIR_BOUNDS.xMin) * scale,
+    (YENISEHIR_BOUNDS.yMax - YENISEHIR_BOUNDS.yMin) * scale
+  );
   ctx.fillStyle = '#2B3548';
-  for (const r of ROAD_LINES_X) {
-    ctx.fillRect(r * scale - 1.8, 0, 3.6, 2060 * scale);
+  for (const r of YENISEHIR_ROAD_X) {
+    ctx.fillRect(r * scale - 2.2, YENISEHIR_BOUNDS.yMin * scale, 4.4, (YENISEHIR_BOUNDS.yMax - YENISEHIR_BOUNDS.yMin) * scale);
   }
-  for (const r of ROAD_LINES_Y) {
-    ctx.fillRect(0, r * scale - 1.8, 2440 * scale, 3.6);
+  for (const r of YENISEHIR_ROAD_Y) {
+    ctx.fillRect(YENISEHIR_BOUNDS.xMin * scale, r * scale - 2.2, (YENISEHIR_BOUNDS.xMax - YENISEHIR_BOUNDS.xMin) * scale, 4.4);
   }
 
-  // Mountain & Countryside Dirt Trail
-  ctx.strokeStyle = '#8B6947';
-  ctx.lineWidth = 1.8;
+  // Yenişehir Agricultural Crop Fields (Wheat & Green)
+  for (const f of YENISEHIR_FIELDS) {
+    ctx.fillStyle = f.crop === 'wheat' ? '#CA9A17' : '#2D6A32';
+    ctx.fillRect(f.x * scale, f.y * scale, Math.max(4, f.w * scale), Math.max(4, f.h * scale));
+  }
+
+  // Industrial Highway linking Airport -> Quarry -> Power Plant -> Yenişehir
+  ctx.fillRect(4660 * scale - 2.4, 1115 * scale, 4.8, 4385 * scale);
+  ctx.fillRect(4020 * scale, 1180 * scale - 2.2, 706 * scale, 4.4);
+  ctx.fillRect(2850 * scale, 2280 * scale - 2, 1876 * scale, 4);
+
+  // Merkez Urban Roads
+  ctx.fillStyle = '#2B3548';
+  for (const r of ROAD_LINES_X) {
+    ctx.fillRect(r * scale - 2.0, 0, 4.0, 2060 * scale);
+  }
+  for (const r of ROAD_LINES_Y) {
+    ctx.fillRect(0, r * scale - 2.0, 2440 * scale, 4.0);
+  }
+
+  // Fixed Countryside Dirt Trail (cleanly bypasses Kasaba Şehitliği)
+  ctx.strokeStyle = '#9A744E';
+  ctx.lineWidth = 2.4;
   ctx.beginPath();
   DIRT_ROAD_POINTS.forEach(([dx, dy], i) => {
     if (i === 0) ctx.moveTo(dx * scale, dy * scale);
     else ctx.lineTo(dx * scale, dy * scale);
   });
   ctx.stroke();
+
+  // Sacred Kasaba Şehitliği Green Courtyard (completely clear of dirt roads)
+  ctx.fillStyle = '#1E5A36';
+  ctx.fillRect((SEHITLIK_BOUNDS.x - 105) * scale, (SEHITLIK_BOUNDS.y - 95) * scale, 210 * scale, 190 * scale);
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect((SEHITLIK_BOUNDS.x - 95) * scale, (SEHITLIK_BOUNDS.y - 85) * scale, 190 * scale, 170 * scale);
 
   // Airport Complex: Apron, Dual Runways 18/36 & 09/27, East Apron
   ctx.fillStyle = '#1E293B';
@@ -2887,7 +3442,12 @@ function renderMinimap(
     AIRPORT_APRON.w * scale,
     AIRPORT_APRON.h * scale
   );
-  ctx.fillRect(3360 * scale, 860 * scale, 500 * scale, 660 * scale);
+  ctx.fillRect(
+    AIRPORT_EAST_APRON.x * scale,
+    AIRPORT_EAST_APRON.y * scale,
+    AIRPORT_EAST_APRON.w * scale,
+    AIRPORT_EAST_APRON.h * scale
+  );
   ctx.fillStyle = '#475569';
   ctx.fillRect(
     (AIRPORT_RUNWAY.x - AIRPORT_RUNWAY.w * 0.5) * scale,
@@ -2905,10 +3465,10 @@ function renderMinimap(
   // Buildings
   ctx.fillStyle = '#334155';
   for (const b of CITY_BUILDINGS) {
-    ctx.fillRect(b.x * scale, b.y * scale, Math.max(2, b.w * scale), Math.max(2, b.h * scale));
+    ctx.fillRect(b.x * scale, b.y * scale, Math.max(2.5, b.w * scale), Math.max(2.5, b.h * scale));
   }
 
-  // Key Town Markers (Mosque, A101, BİM, Erdem Oto Servis, Muammer Tavukçu, Health, Silahçı, Farms)
+  // Key Town, Rural, Memorial & Industrial Markers
   const markers: Array<[number, number, string]> = [
     [915, 920, '#10B981'], // Merkez Camii
     [1322, 520, '#0EA5E9'], // A101
@@ -2917,21 +3477,49 @@ function renderMinimap(
     [520, 1340, '#FBBF24'], // Muammer Tavukçu
     [915, 1525, '#EF4444'], // Sağlık Ocağı
     [2118, 1730, '#F43F5E'], // Tez Av & Silah Bayii
+    [SEHITLIK_BOUNDS.x, SEHITLIK_BOUNDS.y, '#DC2626'], // Kasaba Şehitliği (Bayrak)
     [1640, 2900, '#84CC16'], // Çiftlik
     [2560, 2900, '#D97706'], // Hayvan Çiftliği
     [2920, 2280, '#FB923C'], // Beton Santrali
     [3420, 3020, '#E2E8F0'], // Mermer Atölyesi
+    [QUARRY_BOUNDS.centerX, QUARRY_BOUNDS.centerY, '#A16207'], // Toprak ve Agrega Ocağı
+    [POWER_PLANT_BOUNDS.centerX, POWER_PLANT_BOUNDS.centerY, '#F97316'], // Termik Santral
+    [5200, 4860, '#2DD4BF'], // Yenişehir 2nd City
+    [YEMEKSEPETI_BOUNDS.x, YEMEKSEPETI_BOUNDS.y, '#EC4899'], // Yemeksepeti Merkezi
+    [5380, 3525, '#EAB308'], // Yenişehir Tarım Tarlaları
   ];
   for (const [mx, my, col] of markers) {
     ctx.fillStyle = col;
-    ctx.fillRect(mx * scale - 1.5, my * scale - 1.5, 3, 3);
+    ctx.beginPath();
+    ctx.arc(mx * scale, my * scale, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Heavy Machinery (Traktörler, Biçerdöverler, Ekskavatör, Damperli Kamyon)
+  ctx.fillStyle = '#F59E0B';
+  for (const v of vehicles) {
+    if (
+      v.type !== 'traktor' &&
+      v.type !== 'ekskavator' &&
+      v.type !== 'damperli_kamyon' &&
+      v.type !== 'nh_60_66s' &&
+      v.type !== 'mf_6s' &&
+      v.type !== 'mf_5s' &&
+      v.type !== 'nh_t110' &&
+      v.type !== 'nh_t55' &&
+      v.type !== 'nh_590' &&
+      v.type !== 'nh_5080'
+    ) {
+      continue;
+    }
+    ctx.fillRect(v.x * scale - 2, v.y * scale - 2, 4, 4);
   }
 
   // Aircraft Dots on Airport
   ctx.fillStyle = '#FACC15';
   for (const v of vehicles) {
     if (!v.isAircraft) continue;
-    ctx.fillRect(v.x * scale - 1.2, v.y * scale - 1.2, 2.4, 2.4);
+    ctx.fillRect(v.x * scale - 1.5, v.y * scale - 1.5, 3, 3);
   }
 
   // Police Cruisers
@@ -2940,7 +3528,7 @@ function renderMinimap(
     if (!v.isPolice) continue;
     ctx.fillStyle = wantedLevel > 0 ? (flashBlue ? '#38BDF8' : '#EF4444') : '#60A5FA';
     ctx.beginPath();
-    ctx.arc(v.x * scale, v.y * scale, 2.5, 0, Math.PI * 2);
+    ctx.arc(v.x * scale, v.y * scale, 2.8, 0, Math.PI * 2);
     ctx.fill();
   }
 

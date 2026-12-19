@@ -11,10 +11,18 @@ import {
 } from './cityWorld';
 import {
   AIRPORT_APRON,
+  AIRPORT_EAST_APRON,
   AIRPORT_RUNWAY,
   AIRPORT_RUNWAY_CROSS,
   BAY_BOUNDS,
   DIRT_ROAD_POINTS,
+  POWER_PLANT_BOUNDS,
+  QUARRY_BOUNDS,
+  SEHITLIK_BOUNDS,
+  YENISEHIR_BOUNDS,
+  YENISEHIR_FIELDS,
+  YENISEHIR_ROAD_X,
+  YENISEHIR_ROAD_Y,
   getTerrainHeight,
   getTerrainSurface,
 } from './terrain';
@@ -192,6 +200,7 @@ export class ThreeWorldController {
   private runwayEdgeMat!: THREE.MeshBasicMaterial;
   private radarDishes: THREE.Object3D[] = [];
   private windsockPivot?: THREE.Group;
+  private sehitlikFlagPivot?: THREE.Group;
   private cloudGroup!: THREE.Group;
   private rainPoints!: THREE.Points;
   private tracerPool: THREE.Mesh[] = [];
@@ -252,7 +261,7 @@ export class ThreeWorldController {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.fogExp = new THREE.FogExp2(0x1e2c42, 0.00036);
+    this.fogExp = new THREE.FogExp2(0x1e2c42, 0.00028);
     this.scene.background = new THREE.Color(0x1e2c42);
     this.scene.fog = this.fogExp;
 
@@ -261,7 +270,7 @@ export class ThreeWorldController {
     this.scene.environment = this.envRT.texture;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(56, width / height, 2, 5200);
+    this.camera = new THREE.PerspectiveCamera(56, width / height, 2, 7600);
     this.camera.position.set(1120, 90, 1220);
 
     this.hemiLight = new THREE.HemisphereLight(0x9ac5f4, 0x262d38, 0.92);
@@ -344,6 +353,20 @@ export class ThreeWorldController {
       const surface = getTerrainSurface(wx, wz);
       if (wx >= 100 && wx <= 4150 && wz >= 120 && wz <= 2050) {
         c.setHex(0x1b2431);
+      } else if (
+        wx >= YENISEHIR_BOUNDS.xMin &&
+        wx <= YENISEHIR_BOUNDS.xMax &&
+        wz >= YENISEHIR_BOUNDS.yMin &&
+        wz <= YENISEHIR_BOUNDS.yMax
+      ) {
+        c.setHex(0x1a2230);
+      } else if (
+        wx >= QUARRY_BOUNDS.xMin &&
+        wx <= QUARRY_BOUNDS.xMax &&
+        wz >= QUARRY_BOUNDS.yMin &&
+        wz <= QUARRY_BOUNDS.yMax
+      ) {
+        c.setHex(0x735235);
       } else if (surface === 'dirt') {
         c.setHex(0x826344);
       } else if (surface === 'water') {
@@ -428,13 +451,17 @@ export class ThreeWorldController {
     apron.receiveShadow = true;
     this.cityGroup.add(apron);
 
-    // East Apron Pad for bush/crop/seaplanes
+    // East Widebody & Military Fighter Apron Pad
     const eastApron = new THREE.Mesh(
-      new THREE.PlaneGeometry(520, 680),
+      new THREE.PlaneGeometry(AIRPORT_EAST_APRON.w, AIRPORT_EAST_APRON.h),
       new THREE.MeshStandardMaterial({ color: 0x202938, roughness: 0.86 })
     );
     eastApron.rotation.x = -Math.PI * 0.5;
-    eastApron.position.set(3620, 0.25, 1185);
+    eastApron.position.set(
+      AIRPORT_EAST_APRON.x + AIRPORT_EAST_APRON.w * 0.5,
+      0.25,
+      AIRPORT_EAST_APRON.y + AIRPORT_EAST_APRON.h * 0.5
+    );
     this.cityGroup.add(eastApron);
 
     // Main Runway 18 / 36 with Procedural Markings Texture
@@ -598,6 +625,191 @@ export class ThreeWorldController {
       rail3.position.set(fx + fw * 0.5, fh + 5, fz);
       this.cityGroup.add(rail1, rail2, rail3);
     }
+
+    // Industrial Highway linking Airport -> Quarry -> Power Plant -> Yenişehir 2nd City
+    const indHwy = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH, 4390), roadMat);
+    indHwy.rotation.x = -Math.PI * 0.5;
+    indHwy.position.set(4660, 0.42, 3310);
+    indHwy.receiveShadow = true;
+    const airportEastConn = new THREE.Mesh(new THREE.PlaneGeometry(710, ROAD_WIDTH), roadMat);
+    airportEastConn.rotation.x = -Math.PI * 0.5;
+    airportEastConn.position.set(4375, 0.42, 1180);
+    const concreteEastConn = new THREE.Mesh(new THREE.PlaneGeometry(1880, 116), roadMat);
+    concreteEastConn.rotation.x = -Math.PI * 0.5;
+    concreteEastConn.position.set(3790, 0.41, 2280);
+    this.cityGroup.add(indHwy, airportEastConn, concreteEastConn);
+
+    // 2nd City (Yenişehir Sanayi & Liman) Paved Roads & Sidewalks
+    for (const ry of YENISEHIR_ROAD_Y) {
+      const ysW = YENISEHIR_BOUNDS.xMax - YENISEHIR_BOUNDS.xMin;
+      const ysCx = (YENISEHIR_BOUNDS.xMin + YENISEHIR_BOUNDS.xMax) * 0.5;
+      const sw = new THREE.Mesh(new THREE.PlaneGeometry(ysW, swW), swMat);
+      sw.rotation.x = -Math.PI * 0.5;
+      sw.position.set(ysCx, 0.3, ry);
+      const rd = new THREE.Mesh(new THREE.PlaneGeometry(ysW, ROAD_WIDTH), roadMat);
+      rd.rotation.x = -Math.PI * 0.5;
+      rd.position.set(ysCx, 0.46, ry);
+      rd.receiveShadow = true;
+      this.cityGroup.add(sw, rd);
+    }
+    for (const rx of YENISEHIR_ROAD_X) {
+      const ysH = YENISEHIR_BOUNDS.yMax - YENISEHIR_BOUNDS.yMin;
+      const ysCz = (YENISEHIR_BOUNDS.yMin + YENISEHIR_BOUNDS.yMax) * 0.5;
+      const sw = new THREE.Mesh(new THREE.PlaneGeometry(swW, ysH), swMat);
+      sw.rotation.x = -Math.PI * 0.5;
+      sw.position.set(rx, 0.32, ysCz);
+      const rd = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH, ysH), roadMat);
+      rd.rotation.x = -Math.PI * 0.5;
+      rd.position.set(rx, 0.48, ysCz);
+      rd.receiveShadow = true;
+      this.cityGroup.add(sw, rd);
+    }
+
+    // Toprak ve Agrega Ocağı Soil/Gravel Mounds
+    const moundMat = new THREE.MeshStandardMaterial({ color: 0x7c4d25, roughness: 0.96 });
+    const gravelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.95 });
+    for (const [mx, mz, rad, h, mat] of [
+      [4440, 2120, 62, 28, moundMat],
+      [4515, 2410, 52, 22, moundMat],
+      [4760, 2420, 58, 26, gravelMat],
+      [4820, 2240, 44, 19, gravelMat],
+    ] as const) {
+      const mound = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 9), mat);
+      mound.position.set(mx, getTerrainHeight(mx, mz) + h * 0.5, mz);
+      mound.castShadow = true;
+      mound.receiveShadow = true;
+      this.cityGroup.add(mound);
+    }
+
+    // Termik & Enerji Santrali Concrete Pad
+    const ppPad = new THREE.Mesh(
+      new THREE.PlaneGeometry(
+        POWER_PLANT_BOUNDS.xMax - POWER_PLANT_BOUNDS.xMin,
+        POWER_PLANT_BOUNDS.yMax - POWER_PLANT_BOUNDS.yMin
+      ),
+      new THREE.MeshStandardMaterial({ color: 0x263142, roughness: 0.88 })
+    );
+    ppPad.rotation.x = -Math.PI * 0.5;
+    ppPad.position.set(POWER_PLANT_BOUNDS.centerX, 0.35, POWER_PLANT_BOUNDS.centerY);
+    ppPad.receiveShadow = true;
+    this.cityGroup.add(ppPad);
+
+    // Yenişehir Agricultural Fields (Golden Wheat & Green Crop Furrows)
+    const wheatMat = new THREE.MeshStandardMaterial({ color: 0xd4a017, roughness: 0.94 });
+    const wheatStripeMat = new THREE.MeshStandardMaterial({ color: 0xb4820f, roughness: 0.96 });
+    const cropMat = new THREE.MeshStandardMaterial({ color: 0x2e6f32, roughness: 0.92 });
+    const cropStripeMat = new THREE.MeshStandardMaterial({ color: 0x4b3b28, roughness: 0.97 });
+    for (const f of YENISEHIR_FIELDS) {
+      const fcx = f.x + f.w * 0.5;
+      const fcz = f.y + f.h * 0.5;
+      const fh = getTerrainHeight(fcx, fcz);
+      const base = new THREE.Mesh(
+        new THREE.PlaneGeometry(f.w, f.h),
+        f.crop === 'wheat' ? wheatMat : cropMat
+      );
+      base.rotation.x = -Math.PI * 0.5;
+      base.position.set(fcx, fh + 0.32, fcz);
+      base.receiveShadow = true;
+      this.cityGroup.add(base);
+      const stripeGeo = new THREE.PlaneGeometry(f.w - 24, 12);
+      const sMat = f.crop === 'wheat' ? wheatStripeMat : cropStripeMat;
+      for (let sy = f.y + 32; sy < f.y + f.h - 20; sy += 44) {
+        const stripe = new THREE.Mesh(stripeGeo, sMat);
+        stripe.rotation.x = -Math.PI * 0.5;
+        stripe.position.set(fcx, fh + 0.44, sy);
+        this.cityGroup.add(stripe);
+      }
+    }
+
+    // Sacred Landmark: Kasaba Şehitliği (Memorial Monument, Turkish Flag, Marble Gravestones, Cypress Trees)
+    const sehGroup = new THREE.Group();
+    sehGroup.position.set(SEHITLIK_BOUNDS.x, getTerrainHeight(SEHITLIK_BOUNDS.x, SEHITLIK_BOUNDS.y), SEHITLIK_BOUNDS.y);
+
+    const outerLawn = new THREE.Mesh(
+      new THREE.PlaneGeometry(220, 200),
+      new THREE.MeshStandardMaterial({ color: 0x255933, roughness: 0.92 })
+    );
+    outerLawn.rotation.x = -Math.PI * 0.5;
+    outerLawn.position.y = 0.25;
+    const stoneWall = new THREE.Mesh(
+      new THREE.BoxGeometry(204, 12, 184),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78 })
+    );
+    stoneWall.position.y = -3.8;
+    const innerGrass = new THREE.Mesh(
+      new THREE.PlaneGeometry(184, 164),
+      new THREE.MeshStandardMaterial({ color: 0x2f6b3e, roughness: 0.9 })
+    );
+    innerGrass.rotation.x = -Math.PI * 0.5;
+    innerGrass.position.y = 2.4;
+    const marblePath = new THREE.Mesh(
+      new THREE.PlaneGeometry(26, 164),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 })
+    );
+    marblePath.rotation.x = -Math.PI * 0.5;
+    marblePath.position.y = 2.6;
+    sehGroup.add(outerLawn, stoneWall, innerGrass, marblePath);
+
+    // Central White Marble Monument Obelisk & Flagpole
+    const marbleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.08 });
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(36, 8, 36), marbleMat);
+    plinth.position.set(0, 6.2, -16);
+    const obelisk = new THREE.Mesh(new THREE.BoxGeometry(14, 42, 14), marbleMat);
+    obelisk.position.set(0, 28, -16);
+    obelisk.castShadow = true;
+    const flagPole = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.1, 1.5, 96, 8),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.75, roughness: 0.25 })
+    );
+    flagPole.position.set(0, 48, -16);
+    this.sehitlikFlagPivot = new THREE.Group();
+    this.sehitlikFlagPivot.position.set(0, 86, -16);
+    const flagMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(30, 18, 0.8),
+      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65 })
+    );
+    flagMesh.position.set(16, 0, 0);
+    const crescent = new THREE.Mesh(
+      new THREE.RingGeometry(3.2, 4.8, 16),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+    );
+    crescent.position.set(12, 0, 0.6);
+    this.sehitlikFlagPivot.add(flagMesh, crescent);
+    sehGroup.add(plinth, obelisk, flagPole, this.sehitlikFlagPivot);
+
+    // Dignified Rows of White Marble Gravestones
+    for (const gx of [-62, -34, 34, 62]) {
+      for (const gz of [-46, -10, 26, 56]) {
+        const graveBase = new THREE.Mesh(new THREE.BoxGeometry(10, 3, 18), marbleMat);
+        graveBase.position.set(gx, 3.8, gz);
+        const headStone = new THREE.Mesh(new THREE.BoxGeometry(8, 11, 2.5), marbleMat);
+        headStone.position.set(gx, 9.2, gz - 7.5);
+        headStone.castShadow = true;
+        sehGroup.add(graveBase, headStone);
+      }
+    }
+
+    // Perimeter Cypress Trees around Kasaba Şehitliği
+    const cypressMat = new THREE.MeshStandardMaterial({ color: 0x133822, roughness: 0.88 });
+    for (const [cx, cz] of [
+      [-94, -84],
+      [94, -84],
+      [-94, 84],
+      [94, 84],
+      [-94, 0],
+      [94, 0],
+    ]) {
+      const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.8, 2.4, 16, 6),
+        new THREE.MeshStandardMaterial({ color: 0x3b2314 })
+      );
+      trunk.position.set(cx, 8, cz);
+      const canopy = new THREE.Mesh(new THREE.ConeGeometry(8.5, 42, 8), cypressMat);
+      canopy.position.set(cx, 32, cz);
+      canopy.castShadow = true;
+      sehGroup.add(trunk, canopy);
+    }
+    this.cityGroup.add(sehGroup);
   }
 
   private buildCityBuildingsAndProps() {
@@ -662,7 +874,9 @@ export class ThreeWorldController {
                       ? '#991B1B'
                       : b.brandKind === 'gunshop'
                         ? '#78350F'
-                        : '#0F172A';
+                        : b.brandKind === 'yemeksepeti'
+                          ? '#DB2777'
+                          : '#0F172A';
         const fgHex = b.brandKind === 'hospital' ? '#B91C1C' : '#FFFFFF';
         const accentHex =
           b.brandKind === 'a101'
@@ -671,7 +885,9 @@ export class ThreeWorldController {
               ? '#1D4ED8'
               : b.brandKind === 'hospital'
                 ? '#DC2626'
-                : '#E5A93C';
+                : b.brandKind === 'yemeksepeti'
+                  ? '#FBCFE8'
+                  : '#E5A93C';
         const signTex = createSignTexture(b.label, bgHex, fgHex, accentHex);
         const signMesh = new THREE.Mesh(
           new THREE.PlaneGeometry(Math.min(b.w * 0.9, 172), 28),
@@ -720,7 +936,7 @@ export class ThreeWorldController {
       const pad = new THREE.Mesh(
         new THREE.RingGeometry(loc.radius * 0.55, loc.radius * 0.72, 24),
         new THREE.MeshBasicMaterial({
-          color: loc.kind === 'hospital' ? 0xef4444 : 0xe5a93c,
+          color: loc.kind === 'hospital' ? 0xef4444 : loc.kind === 'yemeksepeti' ? 0xdb2777 : loc.kind === 'field' ? 0xeab308 : 0xe5a93c,
           side: THREE.DoubleSide,
           transparent: true,
           opacity: 0.72,
@@ -1200,6 +1416,9 @@ export class ThreeWorldController {
       if (this.windsockPivot) {
         this.windsockPivot.rotation.y = Math.sin(state.timeSec * 1.6) * 0.18 + 0.35;
       }
+      if (this.sehitlikFlagPivot) {
+        this.sehitlikFlagPivot.rotation.y = Math.sin(state.timeSec * 1.9) * 0.22 + 0.15;
+      }
 
       // Update Vehicles & Aircraft
       const seenVehIds = new Set<string>();
@@ -1282,6 +1501,39 @@ export class ThreeWorldController {
         }
         if (rig.gearGroup) {
           rig.gearGroup.visible = v.gearDown;
+        }
+        if (rig.cargoMesh) {
+          const isHeavyCargoVeh =
+            v.type === 'traktor' ||
+            v.type === 'nh_60_66s' ||
+            v.type === 'mf_6s' ||
+            v.type === 'mf_5s' ||
+            v.type === 'nh_t110' ||
+            v.type === 'nh_t55' ||
+            v.type === 'nh_590' ||
+            v.type === 'nh_5080' ||
+            v.type === 'ekskavator' ||
+            v.type === 'damperli_kamyon';
+          rig.cargoMesh.visible =
+            Boolean(v.hasCargo) &&
+            (isHeavyCargoVeh ? v.cargoType !== 'food_order' : v.cargoType === 'food_order');
+        }
+        if (rig.harvesterReel) {
+          rig.harvesterReel.rotation.z -= dt * (v.occupiedByPlayer && Math.abs(v.speed) > 2 ? 3.8 + Math.abs(v.speed) * 0.04 : 0.35);
+        }
+        if (rig.armPivot) {
+          rig.armPivot.rotation.z =
+            v.occupiedByPlayer && Math.abs(v.speed) > 4
+              ? Math.sin(state.timeSec * 2.2) * 0.08
+              : v.hasCargo
+                ? 0.24
+                : 0;
+        }
+        if (rig.modAeroGroup1) {
+          rig.modAeroGroup1.visible = (v.bodyKit ?? 0) >= 1;
+        }
+        if (rig.modAeroGroup2) {
+          rig.modAeroGroup2.visible = (v.bodyKit ?? 0) >= 2;
         }
         if (v.occupiedByPlayer && v.isAircraft) {
           playerIsAircraft = true;
@@ -1437,26 +1689,30 @@ export class ThreeWorldController {
         this.playerRig.group.position.set(state.player.x, playerGroundY + jumpLift, state.player.y);
         this.playerRig.group.rotation.y = -state.player.angle;
 
-        if (jumpLift > 1.5 || state.player.isJumping) {
-          this.playerRig.leftLeg.rotation.z = -0.35;
-          this.playerRig.rightLeg.rotation.z = 0.4;
-          this.playerRig.leftArm.rotation.z = 0.55;
-          this.playerRig.rightArm.rotation.z = 0.55;
+        if (jumpLift > 1.2 || state.player.isJumping) {
+          this.playerRig.leftLeg.rotation.z = -0.4;
+          this.playerRig.rightLeg.rotation.z = 0.45;
+          this.playerRig.leftArm.rotation.z = 0.65;
+          this.playerRig.rightArm.rotation.z = 0.65;
+          this.playerRig.bodyRoot.position.y = Math.min(1.6, jumpLift * 0.04);
         } else {
-          const swing = Math.sin(state.player.walkPhase) * 0.58;
+          const swing = Math.sin(state.player.walkPhase) * (state.player.speed > 130 ? 0.72 : 0.58);
           this.playerRig.leftLeg.rotation.z = swing;
           this.playerRig.rightLeg.rotation.z = -swing;
-          this.playerRig.leftArm.rotation.z = -swing * 0.7;
+          this.playerRig.leftArm.rotation.z = -swing * 0.75;
 
           if (state.player.attackTimer > 0) {
             this.playerRig.rightArm.rotation.z = activeWep === 'sopa' || activeWep === 'yumruk' ? 1.55 : 1.48;
           } else if (activeWep !== 'yumruk' && activeWep !== 'sopa') {
             this.playerRig.rightArm.rotation.z = 1.15;
           } else {
-            this.playerRig.rightArm.rotation.z = swing * 0.7;
+            this.playerRig.rightArm.rotation.z = swing * 0.75;
           }
           this.playerRig.bodyRoot.position.y =
-            state.player.speed < 5 ? Math.sin(state.timeSec * 2.5) * 0.25 : 0;
+            state.player.speed < 5
+              ? Math.sin(state.timeSec * 2.5) * 0.25
+              : Math.abs(Math.sin(state.player.walkPhase)) *
+                (state.player.speed > 130 ? 1.45 : 0.85);
         }
         this.playerRig.group.rotation.z = state.player.hitTimer > 0 ? -0.22 : 0;
       }
@@ -1532,8 +1788,14 @@ export class ThreeWorldController {
       const horizDist = dist * Math.cos(state.cameraPitch);
       const camY = targetY + dist * Math.sin(state.cameraPitch);
 
-      const shakeX = state.cameraShake > 0 ? (Math.random() - 0.5) * state.cameraShake * 5 : 0;
-      const shakeY = state.cameraShake > 0 ? (Math.random() - 0.5) * state.cameraShake * 5 : 0;
+      const shakeX =
+        state.cameraShake > 0.005
+          ? Math.sin(state.timeSec * 28) * state.cameraShake * 1.2
+          : 0;
+      const shakeY =
+        state.cameraShake > 0.005
+          ? Math.cos(state.timeSec * 23) * state.cameraShake * 0.9
+          : 0;
 
       const desiredCamX = state.player.x - Math.cos(state.cameraYaw) * horizDist + shakeX;
       const desiredCamZ = state.player.y - Math.sin(state.cameraYaw) * horizDist;

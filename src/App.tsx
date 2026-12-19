@@ -15,7 +15,7 @@ import {
   updatePlayerProfile,
   updateRoomMemberState,
 } from './services/firebaseService';
-import { getProductById, getWeaponById } from './data/gameCatalog';
+import { getProductById, getVehicleById, getWeaponById } from './data/gameCatalog';
 import { soundEngine } from './utils/soundEngine';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandscapeGuard } from './components/LandscapeGuard';
@@ -102,6 +102,7 @@ function GameApp() {
     isAircraft: false,
     inVehicle: false,
     vehicleName: 'Yaya',
+    vehiclePower: '',
     vehicleHealth: 100,
     activeMission: null,
     stepIndex: 0,
@@ -225,8 +226,27 @@ function GameApp() {
     await persistProfilePatch({ selectedVehicle: vehicleId });
   };
 
+  const handleRentVehicle = async (vehicleId: VehicleId, rentPrice: number) => {
+    const rented = profile.rentedVehicles ?? [];
+    if (
+      profile.cash < rentPrice ||
+      profile.unlockedVehicles.includes(vehicleId) ||
+      rented.includes(vehicleId)
+    ) {
+      return;
+    }
+    soundEngine.playCashReward();
+    await persistProfilePatch({
+      cash: profile.cash - rentPrice,
+      rentedVehicles: [...rented, vehicleId],
+    });
+  };
+
   const handlePurchaseVehicle = async (vehicleId: VehicleId, price: number) => {
     if (profile.cash < price || profile.unlockedVehicles.includes(vehicleId)) return;
+    const vehDef = getVehicleById(vehicleId);
+    const rented = profile.rentedVehicles ?? [];
+    if (vehDef.farmMachine && !rented.includes(vehicleId)) return;
     soundEngine.playCashReward();
     await persistProfilePatch({
       cash: profile.cash - price,
@@ -522,6 +542,7 @@ function GameApp() {
             }
             onCashierSalary={(sal, cust, store) => void handleCashierSalary(sal, cust, store)}
             onBarberService={(cost, resp) => void handleBarberService(cost, resp)}
+            onRentVehicle={(vid, rentPrice) => void handleRentVehicle(vid, rentPrice)}
             onPurchaseVehicle={(vid, price) => void handlePurchaseVehicle(vid, price)}
             onCustomizeVehicle={(vid, next, cost) =>
               void handleCustomizeVehicle(vid, next, cost)
@@ -623,6 +644,9 @@ function GameApp() {
           onBack={() => setScreen('menu')}
           onSelectRole={(roleId) => void handleSelectRole(roleId)}
           onSelectVehicle={(vehicleId) => void handleSelectVehicle(vehicleId)}
+          onRentVehicle={(vehicleId, rentPrice) =>
+            void handleRentVehicle(vehicleId, rentPrice)
+          }
           onPurchaseVehicle={(vehicleId, price) =>
             void handlePurchaseVehicle(vehicleId, price)
           }

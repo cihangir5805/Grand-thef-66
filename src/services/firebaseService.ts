@@ -65,7 +65,13 @@ const ALLOWED_INVENTORY_KEYS = new Set<ProductId>([
 
 const VALID_PURCHASABLE_VEHICLES = new Set<VehicleId>([
   'tofas',
+  'bmw_m3',
   'ix35',
+  'peugeot_307',
+  'megane_4',
+  'bmw_s1000rr',
+  'yamaha_r7',
+  'yamaha_r6',
   'motor',
   'bisiklet',
   'forklift',
@@ -74,6 +80,16 @@ const VALID_PURCHASABLE_VEHICLES = new Set<VehicleId>([
   'coupe',
   'van',
   'sport',
+  'traktor',
+  'ekskavator',
+  'damperli_kamyon',
+  'nh_60_66s',
+  'mf_6s',
+  'mf_5s',
+  'nh_t110',
+  'nh_t55',
+  'nh_590',
+  'nh_5080',
 ]);
 
 const VALID_DISTRICTS = new Set<DistrictId>(['merkez', 'liman', 'sanayi', 'tepe']);
@@ -136,6 +152,7 @@ function sanitizeCustomizations(raw?: VehicleCustomizationMap): VehicleCustomiza
       engineLevel: clamp(Math.round(Number(val.engineLevel) || 1), 1, 3),
       brakeLevel: clamp(Math.round(Number(val.brakeLevel) || 1), 1, 3),
       handlingLevel: clamp(Math.round(Number(val.handlingLevel) || 1), 1, 3),
+      bodyKit: clamp(Math.round(Number(val.bodyKit) || 0), 0, 2),
     };
   }
   return out;
@@ -183,6 +200,7 @@ export function createDefaultLocalProfile(
     selectedRole: 'erdem',
     selectedVehicle: 'tofas',
     unlockedVehicles: ['tofas'],
+    rentedVehicles: [],
     selectedWeapon: 'yumruk',
     unlockedWeapons: ['yumruk'],
     weaponAmmo: {},
@@ -206,7 +224,13 @@ export function normalizePlayerProfile(raw: Partial<PlayerProfile>, uidOverride?
     .map((v) => normalizeVehicleId(v))
     .filter((v, idx, arr) => VALID_PURCHASABLE_VEHICLES.has(v) && arr.indexOf(v) === idx);
   const unlockedVehicles: VehicleId[] =
-    filteredVehicles.length > 0 ? filteredVehicles.slice(0, 10) : ['tofas'];
+    filteredVehicles.length > 0 ? filteredVehicles.slice(0, 26) : ['tofas'];
+
+  const rentedRaw = Array.isArray(raw.rentedVehicles) ? raw.rentedVehicles : [];
+  const rentedVehicles: VehicleId[] = rentedRaw
+    .map((v) => normalizeVehicleId(v))
+    .filter((v, idx, arr) => VALID_PURCHASABLE_VEHICLES.has(v) && arr.indexOf(v) === idx)
+    .slice(0, 26);
 
   const selectedVehicle = normalizeVehicleId(raw.selectedVehicle);
   const finalSelectedVehicle = unlockedVehicles.includes(selectedVehicle)
@@ -235,6 +259,7 @@ export function normalizePlayerProfile(raw: Partial<PlayerProfile>, uidOverride?
     selectedRole: normalizeRoleId(raw.selectedRole),
     selectedVehicle: finalSelectedVehicle,
     unlockedVehicles,
+    rentedVehicles,
     selectedWeapon,
     unlockedWeapons,
     weaponAmmo: sanitizeWeaponAmmo(raw.weaponAmmo),
@@ -355,6 +380,7 @@ export async function updatePlayerProfile(
       | 'selectedRole'
       | 'selectedVehicle'
       | 'unlockedVehicles'
+      | 'rentedVehicles'
       | 'selectedWeapon'
       | 'unlockedWeapons'
       | 'weaponAmmo'
@@ -403,7 +429,13 @@ export async function updatePlayerProfile(
       const filtered = updates.unlockedVehicles
         .map((v) => normalizeVehicleId(v))
         .filter((v, idx, arr) => VALID_PURCHASABLE_VEHICLES.has(v) && arr.indexOf(v) === idx);
-      sanitized.unlockedVehicles = filtered.length > 0 ? filtered.slice(0, 10) : ['tofas'];
+      sanitized.unlockedVehicles = filtered.length > 0 ? filtered.slice(0, 26) : ['tofas'];
+    }
+    if (updates.rentedVehicles !== undefined) {
+      const filteredRented = updates.rentedVehicles
+        .map((v) => normalizeVehicleId(v))
+        .filter((v, idx, arr) => VALID_PURCHASABLE_VEHICLES.has(v) && arr.indexOf(v) === idx);
+      sanitized.rentedVehicles = filteredRented.slice(0, 26);
     }
     if (updates.selectedWeapon !== undefined) {
       sanitized.selectedWeapon = normalizeWeaponId(updates.selectedWeapon);

@@ -24,6 +24,7 @@ interface ProfileGarageScreenProps {
   onBack: () => void;
   onSelectRole: (roleId: RoleId) => void;
   onSelectVehicle: (vehicleId: VehicleId) => void;
+  onRentVehicle?: (vehicleId: VehicleId, rentPrice: number) => void;
   onPurchaseVehicle: (vehicleId: VehicleId, price: number) => void;
   onOpenCharacterSelect?: () => void;
 }
@@ -34,6 +35,7 @@ export const ProfileGarageScreen: React.FC<ProfileGarageScreenProps> = ({
   onBack,
   onSelectRole,
   onSelectVehicle,
+  onRentVehicle,
   onPurchaseVehicle,
   onOpenCharacterSelect,
 }) => {
@@ -235,13 +237,17 @@ export const ProfileGarageScreen: React.FC<ProfileGarageScreenProps> = ({
         {tab === 'garaj' && (
           <div className="space-y-4">
             <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-              İpucu: Sahip olduğun araçları kasabadaki <strong>Erdem Oto Servis</strong> içine girerek boyatabilir; motor, fren ve yol tutuşunu Seviye 3&apos;e kadar modifiye edebilirsin.
+              <strong>5 otomobil</strong>, <strong>3 motosiklet</strong> ve önce kiralayıp sonra satın alabileceğin <strong>New Holland / Massey Ferguson traktör &amp; biçerdöverler</strong> garajda! Sahip olduğun araçları <strong>Erdem Oto Servis</strong>&apos;te boyayıp modifiye edebilirsin.
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {VEHICLES.filter((v) => v.id !== 'police').map((v) => {
+              {VEHICLES.filter((v) => v.showroomVisible || profile.unlockedVehicles.includes(v.id)).map((v) => {
                 const owned = profile.unlockedVehicles.includes(v.id);
+                const rented = (profile.rentedVehicles ?? []).includes(v.id);
+                const isFarm = Boolean(v.farmMachine);
+                const rentPrice = v.rentPrice ?? 500;
                 const selected = profile.selectedVehicle === v.id;
                 const canAfford = profile.cash >= v.price;
+                const canAffordRent = profile.cash >= rentPrice;
                 const cust = profile.vehicleCustomizations?.[v.id];
                 const swatch = cust?.color || v.colorPrimary;
 
@@ -294,20 +300,46 @@ export const ProfileGarageScreen: React.FC<ProfileGarageScreenProps> = ({
                           <span>Varsayılan Yap</span>
                         )}
                       </button>
+                    ) : isFarm && !rented ? (
+                      <div className="space-y-1.5">
+                        <button
+                          type="button"
+                          disabled={!canAffordRent || !onRentVehicle}
+                          onClick={() => onRentVehicle?.(v.id, rentPrice)}
+                          className={`w-full min-h-[44px] rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors ${
+                            canAffordRent && onRentVehicle
+                              ? 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+                              : 'bg-white/5 text-slate-500 cursor-not-allowed'
+                          }`}
+                        >
+                          <Lock className="w-4 h-4" />
+                          <span>Önce Kirala ({formatTurkishCash(rentPrice)})</span>
+                        </button>
+                        <div className="text-[11px] text-center text-slate-400">
+                          Satın alma kiraladıktan sonra açılır ({formatTurkishCash(v.price)})
+                        </div>
+                      </div>
                     ) : (
-                      <button
-                        type="button"
-                        disabled={!canAfford}
-                        onClick={() => onPurchaseVehicle(v.id, v.price)}
-                        className={`w-full min-h-[44px] rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors ${
-                          canAfford
-                            ? 'bg-[#E5A93C] hover:bg-[#f0b954] text-[#0E1116]'
-                            : 'bg-white/5 text-slate-500 cursor-not-allowed'
-                        }`}
-                      >
-                        <Lock className="w-4 h-4" />
-                        <span>Satın Al ({formatTurkishCash(v.price)})</span>
-                      </button>
+                      <div className="space-y-1.5">
+                        {isFarm && rented && (
+                          <div className="text-[11px] text-center text-emerald-300 font-semibold">
+                            Kiralandı — artık satın alabilirsin!
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          disabled={!canAfford}
+                          onClick={() => onPurchaseVehicle(v.id, v.price)}
+                          className={`w-full min-h-[44px] rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-colors ${
+                            canAfford
+                              ? 'bg-[#E5A93C] hover:bg-[#f0b954] text-[#0E1116]'
+                              : 'bg-white/5 text-slate-500 cursor-not-allowed'
+                          }`}
+                        >
+                          <Lock className="w-4 h-4" />
+                          <span>Satın Al ({formatTurkishCash(v.price)})</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 );

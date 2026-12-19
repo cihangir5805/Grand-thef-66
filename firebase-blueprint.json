@@ -47,7 +47,13 @@
           "type": "string",
           "enum": [
             "tofas",
+            "bmw_m3",
             "ix35",
+            "peugeot_307",
+            "megane_4",
+            "bmw_s1000rr",
+            "yamaha_r7",
+            "yamaha_r6",
             "motor",
             "bisiklet",
             "forklift",
@@ -55,10 +61,23 @@
             "sedan",
             "coupe",
             "van",
-            "sport"
+            "sport",
+            "traktor",
+            "ekskavator",
+            "damperli_kamyon",
+            "nh_60_66s",
+            "mf_6s",
+            "mf_5s",
+            "nh_t110",
+            "nh_t55",
+            "nh_590",
+            "nh_5080"
           ]
         },
         "unlockedVehicles": {
+          "type": "array"
+        },
+        "rentedVehicles": {
           "type": "array"
         },
         "selectedWeapon": {
@@ -300,7 +319,13 @@
           "enum": [
             "none",
             "tofas",
+            "bmw_m3",
             "ix35",
+            "peugeot_307",
+            "megane_4",
+            "bmw_s1000rr",
+            "yamaha_r7",
+            "yamaha_r6",
             "motor",
             "bisiklet",
             "forklift",
@@ -309,6 +334,16 @@
             "coupe",
             "van",
             "sport",
+            "traktor",
+            "ekskavator",
+            "damperli_kamyon",
+            "nh_60_66s",
+            "mf_6s",
+            "mf_5s",
+            "nh_t110",
+            "nh_t55",
+            "nh_590",
+            "nh_5080",
             "police",
             "plane_prop",
             "plane_jet",
@@ -324,7 +359,16 @@
             "plane_vintage",
             "plane_rescue",
             "plane_fire",
-            "plane_vip"
+            "plane_vip",
+            "plane_b787",
+            "plane_b737_max",
+            "plane_a380",
+            "plane_a320",
+            "plane_a320neo",
+            "plane_f35",
+            "plane_kaan",
+            "plane_hurkus",
+            "plane_f16"
           ]
         },
         "animState": {

@@ -152,9 +152,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <div className="text-[10px] text-slate-400 truncate flex items-center justify-center gap-1.5">
               <span>
                 {hud.isAircraft
-                  ? `${hud.vehicleName} · ${hud.speedKmh} km/s · ${hud.altitudeM}m · Takım ${hud.gearDown ? 'Açık' : 'Kapalı'}`
+                  ? `${hud.altitudeM}m · Takım ${hud.gearDown ? 'Açık' : 'Kapalı'}`
                   : hud.inVehicle
-                    ? `${hud.vehicleName} · ${hud.speedKmh} km/s · Hasar %${Math.round(100 - hud.vehicleHealth)}`
+                    ? `${hud.districtName}`
                     : `${roleDef.characterName} (${roleDef.profession}) · ${hud.districtName}`}
               </span>
               <span className="hidden md:inline-flex items-center gap-1 text-slate-300">
@@ -229,6 +229,48 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         </div>
       </header>
+
+      {/* Compact Upper-Right Vehicle Name, Power & km/h Speedometer (never obscures screen) */}
+      {hud.inVehicle && !hud.activeInteriorName && (
+        <aside
+          aria-label="Araç Bilgisi"
+          className="fixed top-14 right-3 sm:right-4 z-20 pointer-events-none max-w-[196px] sm:max-w-[224px] rounded-xl border border-white/15 bg-[#0E1116]/86 px-2.5 py-1.5 shadow-lg"
+        >
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="flex items-baseline gap-1 min-w-0">
+              <span className="font-mono-num text-lg sm:text-xl font-black leading-none text-[#E5A93C]">
+                {hud.speedKmh}
+              </span>
+              <span className="text-[10px] font-bold text-slate-300 uppercase">km/h</span>
+            </div>
+            {hud.vehiclePower && (
+              <span className="rounded bg-white/10 border border-white/10 px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-emerald-300 whitespace-nowrap shrink-0">
+                {hud.vehiclePower}
+              </span>
+            )}
+          </div>
+          <div className="mt-1 text-[11px] font-bold text-white leading-tight truncate">
+            {hud.vehicleName}
+          </div>
+          <div className="mt-1 flex items-center gap-1.5">
+            <div className="flex-1 h-1 rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full transition-all ${
+                  hud.vehicleHealth > 60
+                    ? 'bg-emerald-400'
+                    : hud.vehicleHealth > 30
+                      ? 'bg-amber-400'
+                      : 'bg-rose-500'
+                }`}
+                style={{ width: `${Math.max(4, Math.min(100, hud.vehicleHealth))}%` }}
+              />
+            </div>
+            <span className="font-mono-num text-[9px] text-slate-400 shrink-0">
+              {hud.isAircraft ? `${hud.altitudeM} m` : `%${Math.round(hud.vehicleHealth)}`}
+            </span>
+          </div>
+        </aside>
+      )}
 
       {/* Live 10-Player Room Crew & Events Drawer */}
       {showCrewDrawer && room && (

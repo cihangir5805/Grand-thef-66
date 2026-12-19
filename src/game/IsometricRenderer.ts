@@ -10,10 +10,18 @@ import {
 import {
   AIRPORT_APRON,
   AIRPORT_BOUNDS,
+  AIRPORT_EAST_APRON,
   AIRPORT_RUNWAY,
   AIRPORT_RUNWAY_CROSS,
   BAY_BOUNDS,
   DIRT_ROAD_POINTS,
+  POWER_PLANT_BOUNDS,
+  QUARRY_BOUNDS,
+  SEHITLIK_BOUNDS,
+  YENISEHIR_BOUNDS,
+  YENISEHIR_FIELDS,
+  YENISEHIR_ROAD_X,
+  YENISEHIR_ROAD_Y,
   getTerrainHeight,
 } from './terrain';
 import {
@@ -641,7 +649,7 @@ function drawGroundAndRoads(
     '#1F2937'
   );
   drawIsoQuad(ctx, AIRPORT_APRON.x, AIRPORT_APRON.y, AIRPORT_APRON.w, AIRPORT_APRON.h, '#2C3748');
-  drawIsoQuad(ctx, 3360, 860, 500, 660, '#293444'); // East Hangar Apron
+  drawIsoQuad(ctx, AIRPORT_EAST_APRON.x, AIRPORT_EAST_APRON.y, AIRPORT_EAST_APRON.w, AIRPORT_EAST_APRON.h, '#293444'); // East Widebody & Fighter Apron
 
   // Runway 18/36 (North-South)
   drawIsoQuad(
@@ -761,6 +769,78 @@ function drawGroundAndRoads(
 
   drawIsoQuad(ctx, 2320, 1150, 180, 140, '#18202C');
   drawIsoQuad(ctx, 2320, 1650, 180, 130, '#18202C');
+
+  // Industrial Highway linking Airport -> Quarry -> Power Plant -> Yenişehir
+  drawIsoQuad(ctx, 4660 - half, 1115, ROAD_WIDTH, 4385, '#12161F');
+  drawIsoQuad(ctx, 4020, 1180 - half, 706, ROAD_WIDTH, '#12161F');
+  drawIsoQuad(ctx, 2850, 2280 - 58, 1876, 116, '#18202C');
+
+  // Quarry Pit & Soil Mounds
+  drawIsoQuad(
+    ctx,
+    QUARRY_BOUNDS.xMin,
+    QUARRY_BOUNDS.yMin,
+    QUARRY_BOUNDS.xMax - QUARRY_BOUNDS.xMin,
+    QUARRY_BOUNDS.yMax - QUARRY_BOUNDS.yMin,
+    '#6B4A2E'
+  );
+  drawIsoQuad(ctx, QUARRY_BOUNDS.xMin + 60, QUARRY_BOUNDS.yMin + 70, 220, 170, '#8B623D');
+
+  // Power Plant Concrete Yard
+  drawIsoQuad(
+    ctx,
+    POWER_PLANT_BOUNDS.xMin,
+    POWER_PLANT_BOUNDS.yMin,
+    POWER_PLANT_BOUNDS.xMax - POWER_PLANT_BOUNDS.xMin,
+    POWER_PLANT_BOUNDS.yMax - POWER_PLANT_BOUNDS.yMin,
+    '#293548'
+  );
+
+  // 2nd City: Yenişehir Sanayi & Liman Basin & Roads
+  drawIsoQuad(
+    ctx,
+    YENISEHIR_BOUNDS.xMin,
+    YENISEHIR_BOUNDS.yMin,
+    YENISEHIR_BOUNDS.xMax - YENISEHIR_BOUNDS.xMin,
+    YENISEHIR_BOUNDS.yMax - YENISEHIR_BOUNDS.yMin,
+    '#151B26'
+  );
+  for (const ry of YENISEHIR_ROAD_Y) {
+    drawIsoQuad(ctx, YENISEHIR_BOUNDS.xMin, ry - sw, YENISEHIR_BOUNDS.xMax - YENISEHIR_BOUNDS.xMin, sw * 2, '#212836');
+    drawIsoQuad(ctx, YENISEHIR_BOUNDS.xMin, ry - half, YENISEHIR_BOUNDS.xMax - YENISEHIR_BOUNDS.xMin, ROAD_WIDTH, '#12161F');
+  }
+  for (const rx of YENISEHIR_ROAD_X) {
+    drawIsoQuad(ctx, rx - sw, YENISEHIR_BOUNDS.yMin, sw * 2, YENISEHIR_BOUNDS.yMax - YENISEHIR_BOUNDS.yMin, '#212836');
+    drawIsoQuad(ctx, rx - half, YENISEHIR_BOUNDS.yMin, ROAD_WIDTH, YENISEHIR_BOUNDS.yMax - YENISEHIR_BOUNDS.yMin, '#12161F');
+  }
+
+  // Yenişehir Agricultural Crop Fields
+  for (const f of YENISEHIR_FIELDS) {
+    drawIsoQuad(ctx, f.x, f.y, f.w, f.h, f.crop === 'wheat' ? '#CA9A17' : '#2D6A32');
+  }
+
+  // Sacred Landmark: Kasaba Şehitliği Courtyard, Gravestones & Turkish Flag
+  drawIsoQuad(ctx, SEHITLIK_BOUNDS.x - 105, SEHITLIK_BOUNDS.y - 95, 210, 190, '#2B5B36');
+  drawIsoQuad(ctx, SEHITLIK_BOUNDS.x - 95, SEHITLIK_BOUNDS.y - 85, 190, 170, '#94A3B8');
+  drawIsoQuad(ctx, SEHITLIK_BOUNDS.x - 82, SEHITLIK_BOUNDS.y - 72, 164, 144, '#366D42');
+  // Marble monument & rows of gravestones
+  for (let gx = -56; gx <= 56; gx += 28) {
+    for (let gy = -42; gy <= 42; gy += 36) {
+      if (gx === 0 && gy === -6) continue;
+      const gp = worldToIso(SEHITLIK_BOUNDS.x + gx, SEHITLIK_BOUNDS.y + gy);
+      ctx.fillStyle = '#F1F5F9';
+      ctx.fillRect(gp.ix - 3, gp.iy - 10, 6, 10);
+    }
+  }
+  const flagPos = worldToIso(SEHITLIK_BOUNDS.x, SEHITLIK_BOUNDS.y - 12);
+  ctx.fillStyle = '#CBD5E1';
+  ctx.fillRect(flagPos.ix - 1.5, flagPos.iy - 52, 3, 52);
+  ctx.fillStyle = '#DC2626';
+  ctx.fillRect(flagPos.ix + 1.5, flagPos.iy - 50, 22, 14);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(flagPos.ix + 10, flagPos.iy - 43, 3.2, 0, Math.PI * 2);
+  ctx.fill();
 
   ctx.save();
   ctx.strokeStyle = 'rgba(229, 169, 60, 0.42)';
@@ -1053,6 +1133,31 @@ function drawBuilding(
     ctx.stroke();
   }
 
+  if (b.brandKind === 'power_plant') {
+    ctx.fillStyle = '#CBD5E1';
+    ctx.beginPath();
+    ctx.arc(roofCenterX - 18, roofCenterY - 12, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#EA580C';
+    ctx.fillRect(roofCenterX + 12, roofCenterY - 38, 10, 38);
+  }
+
+  if (b.brandKind === 'port_crane') {
+    ctx.strokeStyle = '#F97316';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(roofCenterX - 30, roofCenterY - 14);
+    ctx.lineTo(roofCenterX + 34, roofCenterY - 26);
+    ctx.stroke();
+  }
+
+  if (b.brandKind === 'yemeksepeti') {
+    ctx.fillStyle = '#DB2777';
+    ctx.fillRect(roofCenterX - 16, roofCenterY - 18, 32, 16);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(roofCenterX - 16, roofCenterY - 11, 32, 3);
+  }
+
   if (b.label) {
     ctx.font = '700 11px "Barlow Condensed", sans-serif';
     ctx.textAlign = 'center';
@@ -1065,7 +1170,9 @@ function drawBuilding(
             ? '#B91C1C'
             : b.brandKind === 'gunshop'
               ? '#FBBF24'
-              : 'rgba(253, 230, 138, 0.95)';
+              : b.brandKind === 'yemeksepeti'
+                ? '#FBCFE8'
+                : 'rgba(253, 230, 138, 0.95)';
     ctx.fillText(b.label, roofCenterX, roofCenterY + 2);
   }
 }
@@ -1085,9 +1192,52 @@ function drawIsoVehicle(
   const dirIso = worldToIso(Math.cos(v.angle), Math.sin(v.angle));
   const screenAngle = Math.atan2(dirIso.iy, dirIso.ix);
 
-  const isTwoWheeler = v.type === 'motor' || v.type === 'bisiklet';
-  const length = v.type === 'van' ? 42 : isTwoWheeler ? 24 : v.type === 'forklift' ? 28 : 36;
-  const width = v.type === 'van' ? 21 : isTwoWheeler ? 8 : v.type === 'forklift' ? 16 : 18;
+  const isTwoWheeler =
+    v.type === 'motor' ||
+    v.type === 'bisiklet' ||
+    v.type === 'bmw_s1000rr' ||
+    v.type === 'yamaha_r7' ||
+    v.type === 'yamaha_r6';
+  const isDump = v.type === 'damperli_kamyon';
+  const isExcavator = v.type === 'ekskavator';
+  const isHarvester = v.type === 'nh_590' || v.type === 'nh_5080';
+  const isTractor =
+    v.type === 'traktor' ||
+    v.type === 'nh_60_66s' ||
+    v.type === 'mf_6s' ||
+    v.type === 'mf_5s' ||
+    v.type === 'nh_t110' ||
+    v.type === 'nh_t55';
+  const length = isHarvester
+    ? 44
+    : isDump
+      ? 52
+      : isExcavator
+        ? 34
+        : isTractor
+          ? 32
+          : v.type === 'van'
+            ? 42
+            : isTwoWheeler
+              ? 24
+              : v.type === 'forklift'
+                ? 28
+                : 36;
+  const width = isHarvester
+    ? 26
+    : isDump
+      ? 23
+      : isExcavator
+        ? 22
+        : isTractor
+          ? 20
+          : v.type === 'van'
+            ? 21
+            : isTwoWheeler
+              ? 8
+              : v.type === 'forklift'
+                ? 16
+                : 18;
 
   ctx.save();
   ctx.translate(pos.ix, pos.iy - lift);
@@ -1117,11 +1267,77 @@ function drawIsoVehicle(
     ctx.fillStyle = '#94A3B8';
     ctx.fillRect(length * 0.5, -width * 0.35, 10, 2.5);
     ctx.fillRect(length * 0.5, width * 0.35 - 2.5, 10, 2.5);
+  } else if (isDump) {
+    // Steel dump bed + cab windshield + optional loaded brown soil mound
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-length * 0.48, -width * 0.44, length * 0.62, width * 0.88);
+    if (v.hasCargo) {
+      ctx.fillStyle = '#7C4D25';
+      ctx.beginPath();
+      ctx.ellipse(-length * 0.18, 0, length * 0.26, width * 0.36, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(length * 0.25, -width * 0.36, 7, width * 0.72);
+  } else if (isExcavator) {
+    // Steel tracks + extended hydraulic boom & bucket
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(-length * 0.48, -width * 0.52, length * 0.9, 4.5);
+    ctx.fillRect(-length * 0.48, width * 0.52 - 4.5, length * 0.9, 4.5);
+    ctx.fillStyle = '#F59E0B';
+    ctx.fillRect(length * 0.18, -3, 22, 6);
+    ctx.fillStyle = '#1F2937';
+    ctx.fillRect(length * 0.18 + 20, -6, 8, 12);
+    if (v.hasCargo) {
+      ctx.fillStyle = '#7C4D25';
+      ctx.beginPath();
+      ctx.arc(length * 0.18 + 26, 0, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (isHarvester) {
+    // Wide front grain reel header + unloading auger + cab
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(length * 0.14, -width * 0.34, 9, width * 0.68);
+    ctx.fillStyle = '#004B93';
+    ctx.fillRect(length * 0.45, -width * 0.72, 8, width * 1.44);
+    ctx.fillStyle = '#EAB308';
+    ctx.fillRect(-length * 0.42, -width * 0.56, 22, 4);
+  } else if (isTractor) {
+    // Big rear tires + tiller bar + optional loaded soil
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(-length * 0.36, -width * 0.56, 12, 4.5);
+    ctx.fillRect(-length * 0.36, width * 0.56 - 4.5, 12, 4.5);
+    ctx.fillStyle = '#64748B';
+    ctx.fillRect(-length * 0.62, -width * 0.45, 5, width * 0.9);
+    if (v.hasCargo) {
+      ctx.fillStyle = '#7C4D25';
+      ctx.beginPath();
+      ctx.arc(-length * 0.62, 0, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else if (!isTwoWheeler) {
     ctx.fillStyle = '#0F172A';
     ctx.beginPath();
-    ctx.roundRect(-length * 0.16, -width * 0.34, length * 0.38, width * 0.68, 2);
+    ctx.roundRect(-length * 0.18, -width * 0.36, length * 0.4, width * 0.72, 2);
     ctx.fill();
+    if (v.type === 'bmw_m3') {
+      // Rear GT wing
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(-length * 0.48, -width * 0.42, 3, width * 0.84);
+    }
+    if (v.type === 'megane_4') {
+      // C-shaped LED DRL accent
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillRect(length * 0.44, -width * 0.42, 2, 4);
+      ctx.fillRect(length * 0.44, width * 0.42 - 4, 2, 4);
+    }
+  }
+
+  if (v.hasCargo && v.cargoType === 'food_order') {
+    ctx.fillStyle = '#DB2777';
+    ctx.fillRect(-length * 0.38, -4.5, 9, 9);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(-length * 0.38, -1, 9, 2);
   }
 
   if (v.isPolice || v.type === 'police') {

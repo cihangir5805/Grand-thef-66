@@ -1,14 +1,47 @@
+type EngineAudioKind =
+  | 'car_stock'
+  | 'car_super'
+  | 'bike'
+  | 'tractor'
+  | 'harvester'
+  | 'bicycle'
+  | 'prop_plane'
+  | 'airliner'
+  | 'fighter';
+
+interface VehicleAudioNodes {
+  kind: EngineAudioKind;
+  masterGain: GainNode;
+  osc1: OscillatorNode;
+  osc2: OscillatorNode;
+  subOsc: OscillatorNode;
+  lfoOsc: OscillatorNode;
+  lfoGain: GainNode;
+  turboOsc: OscillatorNode;
+  turboGain: GainNode;
+  filter: BiquadFilterNode;
+  noiseSource: AudioBufferSourceNode;
+  noiseFilter: BiquadFilterNode;
+  noiseGain: GainNode;
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private enabled = true;
   private ambientGain: GainNode | null = null;
   private ambientOsc1: OscillatorNode | null = null;
   private ambientOsc2: OscillatorNode | null = null;
+  private vehNodes: VehicleAudioNodes | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private lastThrottle = false;
+  private lastPopMs = 0;
+  private lastShiftGear = 1;
 
   public setEnabled(val: boolean) {
     this.enabled = val;
     if (!val) {
       this.stopAmbient();
+      this.stopVehicleAudio();
     }
   }
 
@@ -365,6 +398,370 @@ class SoundEngine {
     filter.connect(gain);
     gain.connect(ctx.destination);
     noise.start();
+  }
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.noiseBuffer;
+    }
+    const len = ctx.sampleRate * 2;
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let lastOut = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      // Pink-ish warm noise for realistic exhaust/jet air rush
+      data[i] = (lastOut + 0.08 * white) / 1.08;
+      lastOut = data[i];
+      data[i] *= 2.4;
+    }
+    this.noiseBuffer = buffer;
+    return buffer;
+  }
+
+  public stopVehicleAudio() {
+    if (!this.vehNodes) return;
+    const n = this.vehNodes;
+    this.vehNodes = null;
+    try {
+      n.osc1.stop();
+      n.osc2.stop();
+      n.subOsc.stop();
+      n.lfoOsc.stop();
+      n.turboOsc.stop();
+      n.noiseSource.stop();
+      n.masterGain.disconnect();
+    } catch {
+      // Ignore already-stopped nodes
+    }
+    this.lastThrottle = false;
+  }
+
+  private ensureVehicleNodes(ctx: AudioContext, kind: EngineAudioKind): VehicleAudioNodes {
+    if (this.vehNodes && this.vehNodes.kind === kind) {
+      return this.vehNodes;
+    }
+    this.stopVehicleAudio();
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    masterGain.connect(ctx.destination);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = kind === 'airliner' || kind === 'fighter' ? 'bandpass' : 'lowpass';
+    filter.frequency.setValueAtTime(kind === 'bike' ? 1200 : kind === 'tractor' ? 280 : 520, ctx.currentTime);
+    filter.Q.setValueAtTime(kind === 'tractor' || kind === 'harvester' ? 2.4 : kind === 'car_super' ? 1.8 : 1.0, ctx.currentTime);
+    filter.connect(masterGain);
+
+    const osc1 = ctx.createOscillator();
+    osc1.type =
+      kind === 'car_super' || kind === 'bike' || kind === 'tractor' || kind === 'harvester'
+        ? 'sawtooth'
+        : kind === 'prop_plane'
+          ? 'sawtooth'
+          : 'triangle';
+    const osc2 = ctx.createOscillator();
+    osc2.type = kind === 'car_super' || kind === 'fighter' ? 'sawtooth' : 'square';
+    const osc2Gain = ctx.createGain();
+    osc2Gain.gain.setValueAtTime(
+      kind === 'car_super' ? 0.55 : kind === 'tractor' ? 0.45 : kind === 'bike' ? 0.42 : 0.25,
+      ctx.currentTime
+    );
+
+    const subOsc = ctx.createOscillator();
+    subOsc.type = 'sine';
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(
+      kind === 'car_super' || kind === 'tractor' || kind === 'harvester' ? 0.85 : 0.45,
+      ctx.currentTime
+    );
+
+    osc1.connect(filter);
+    osc2.connect(osc2Gain);
+    osc2Gain.connect(filter);
+    subOsc.connect(subGain);
+    subGain.connect(masterGain);
+
+    // LFO modulation for unmistakable diesel tractor chug / prop chop
+    const lfoOsc = ctx.createOscillator();
+    lfoOsc.type = 'sine';
+    lfoOsc.frequency.setValueAtTime(
+      kind === 'tractor' ? 7 : kind === 'harvester' ? 9 : kind === 'prop_plane' ? 22 : 1,
+      ctx.currentTime
+    );
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.setValueAtTime(
+      kind === 'tractor' ? 0.055 : kind === 'harvester' ? 0.04 : kind === 'prop_plane' ? 0.03 : 0,
+      ctx.currentTime
+    );
+    lfoOsc.connect(lfoGain);
+    lfoGain.connect(masterGain.gain);
+
+    // Turbo spool / jet turbine whine oscillator
+    const turboOsc = ctx.createOscillator();
+    turboOsc.type = 'sine';
+    const turboGain = ctx.createGain();
+    turboGain.gain.setValueAtTime(0, ctx.currentTime);
+    turboOsc.connect(turboGain);
+    turboGain.connect(masterGain);
+
+    // Filtered noise layer for exhaust air rush, jet afterburner, or threshing hum
+    const noiseSource = ctx.createBufferSource();
+    noiseSource.buffer = this.getNoiseBuffer(ctx);
+    noiseSource.loop = true;
+    const noiseFilter = ctx.createBiquadFilter();
+    noiseFilter.type = kind === 'airliner' || kind === 'fighter' ? 'bandpass' : 'lowpass';
+    noiseFilter.frequency.setValueAtTime(kind === 'fighter' ? 950 : kind === 'airliner' ? 580 : 340, ctx.currentTime);
+    noiseFilter.Q.setValueAtTime(kind === 'fighter' ? 0.7 : 0.5, ctx.currentTime);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.001, ctx.currentTime);
+    noiseSource.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(masterGain);
+
+    osc1.start();
+    osc2.start();
+    subOsc.start();
+    lfoOsc.start();
+    turboOsc.start();
+    noiseSource.start();
+
+    this.vehNodes = {
+      kind,
+      masterGain,
+      osc1,
+      osc2,
+      subOsc,
+      lfoOsc,
+      lfoGain,
+      turboOsc,
+      turboGain,
+      filter,
+      noiseSource,
+      noiseFilter,
+      noiseGain,
+    };
+    return this.vehNodes;
+  }
+
+  public updateVehicleAudio(params: {
+    kind: EngineAudioKind;
+    speedRatio: number; // 0..1.2
+    throttle: boolean;
+    engineLevel: number; // 1..3
+    hasTurbo?: boolean;
+  }) {
+    if (!this.enabled) {
+      this.stopVehicleAudio();
+      return;
+    }
+    if (params.kind === 'bicycle') {
+      this.stopVehicleAudio();
+      return;
+    }
+    const ctx = this.getContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const sr = Math.max(0, Math.min(1.25, params.speedRatio));
+    const isModded = params.engineLevel >= 2;
+    const nodes = this.ensureVehicleNodes(ctx, params.kind);
+
+    // 6-gear RPM simulation for cars & motorcycles
+    let rpmRatio = sr;
+    let gear = 1;
+    if (params.kind === 'car_stock' || params.kind === 'car_super' || params.kind === 'bike') {
+      gear = Math.max(1, Math.min(6, Math.floor(sr * 5.6) + 1));
+      const gearSpan = 1 / 5.6;
+      const inGear = ((sr % gearSpan) / gearSpan);
+      rpmRatio = Math.max(0.12, Math.min(1.0, 0.25 + inGear * 0.72 + (params.throttle ? 0.14 : 0)));
+      if (sr < 0.03) rpmRatio = params.throttle ? 0.35 : 0.08;
+
+      // Subtle exhaust pop on upshift for modified/super cars
+      if (gear > this.lastShiftGear && (params.kind === 'car_super' || isModded)) {
+        this.playExhaustPop(0.55 + params.engineLevel * 0.15);
+      }
+      this.lastShiftGear = gear;
+    }
+
+    // Turbo blow-off & exhaust crackle when lifting off throttle at high speed on tuned/supercars
+    if (
+      this.lastThrottle &&
+      !params.throttle &&
+      sr > 0.32 &&
+      (params.kind === 'car_super' || isModded || params.hasTurbo) &&
+      performance.now() - this.lastPopMs > 380
+    ) {
+      this.lastPopMs = performance.now();
+      this.playTurboBlowOff(params.engineLevel);
+      this.playExhaustPop(0.65 + params.engineLevel * 0.12);
+    }
+    this.lastThrottle = params.throttle;
+
+    const throttleBoost = params.throttle ? 1.24 : 0.88;
+    const levelBoost = 1 + (params.engineLevel - 1) * 0.16;
+
+    if (params.kind === 'car_stock') {
+      const f = (46 + rpmRatio * 138) * (isModded ? 1.06 : 1);
+      nodes.osc1.frequency.setTargetAtTime(f, now, 0.05);
+      nodes.osc2.frequency.setTargetAtTime(f * 1.5, now, 0.05);
+      nodes.subOsc.frequency.setTargetAtTime(f * 0.5, now, 0.05);
+      nodes.filter.frequency.setTargetAtTime(260 + rpmRatio * 740, now, 0.06);
+      nodes.turboGain.gain.setTargetAtTime(isModded ? sr * 0.015 : 0, now, 0.08);
+      nodes.turboOsc.frequency.setTargetAtTime(1100 + rpmRatio * 1900, now, 0.07);
+      nodes.noiseGain.gain.setTargetAtTime(0.015 + sr * 0.05, now, 0.08);
+      nodes.masterGain.gain.setTargetAtTime(0.058 * throttleBoost * levelBoost, now, 0.08);
+    } else if (params.kind === 'car_super') {
+      // Bugatti W16 / aggressive V8 growl + quad turbo spool
+      const f = (58 + rpmRatio * 195) * (params.engineLevel === 3 ? 1.08 : 1);
+      nodes.osc1.frequency.setTargetAtTime(f, now, 0.04);
+      nodes.osc2.frequency.setTargetAtTime(f * 2.008, now, 0.04); // slight detune = exotic supercar howl
+      nodes.subOsc.frequency.setTargetAtTime(f * 0.5, now, 0.04);
+      nodes.filter.frequency.setTargetAtTime(420 + rpmRatio * 1350 * levelBoost, now, 0.05);
+      nodes.turboOsc.frequency.setTargetAtTime(1350 + rpmRatio * 2600, now, 0.06);
+      nodes.turboGain.gain.setTargetAtTime(
+        (params.throttle ? 0.024 : 0.008) * Math.min(1.4, sr + 0.25) * levelBoost,
+        now,
+        0.06
+      );
+      nodes.noiseFilter.frequency.setTargetAtTime(380 + sr * 920, now, 0.08);
+      nodes.noiseGain.gain.setTargetAtTime(0.025 + sr * 0.095, now, 0.06);
+      nodes.masterGain.gain.setTargetAtTime(0.082 * throttleBoost * Math.min(1.3, levelBoost), now, 0.06);
+    } else if (params.kind === 'bike') {
+      // Screaming inline-4 superbike (S1000RR / R7 / R6)
+      const f = 92 + rpmRatio * 340;
+      nodes.osc1.frequency.setTargetAtTime(f, now, 0.035);
+      nodes.osc2.frequency.setTargetAtTime(f * 1.498, now, 0.035);
+      nodes.subOsc.frequency.setTargetAtTime(f * 0.5, now, 0.035);
+      nodes.filter.frequency.setTargetAtTime(650 + rpmRatio * 2100, now, 0.04);
+      nodes.turboGain.gain.setTargetAtTime(0, now, 0.05);
+      nodes.noiseGain.gain.setTargetAtTime(0.015 + sr * 0.06, now, 0.06);
+      nodes.masterGain.gain.setTargetAtTime(0.062 * throttleBoost, now, 0.06);
+    } else if (params.kind === 'tractor' || params.kind === 'harvester') {
+      // Authentic chugging diesel cylinder thump + turbo whistle on modern tractors
+      const f = 32 + sr * 48;
+      nodes.osc1.frequency.setTargetAtTime(f, now, 0.08);
+      nodes.osc2.frequency.setTargetAtTime(f * 1.98, now, 0.08);
+      nodes.subOsc.frequency.setTargetAtTime(f * 0.5, now, 0.08);
+      nodes.lfoOsc.frequency.setTargetAtTime((params.kind === 'harvester' ? 8.5 : 5.8) + sr * 9.5, now, 0.08);
+      nodes.lfoGain.gain.setTargetAtTime(0.042, now, 0.08);
+      nodes.filter.frequency.setTargetAtTime(175 + sr * 310, now, 0.08);
+      nodes.turboOsc.frequency.setTargetAtTime(980 + sr * 1450, now, 0.09);
+      nodes.turboGain.gain.setTargetAtTime(params.hasTurbo ? 0.012 * (0.3 + sr) : 0, now, 0.09);
+      nodes.noiseFilter.frequency.setTargetAtTime(params.kind === 'harvester' ? 620 : 280, now, 0.1);
+      nodes.noiseGain.gain.setTargetAtTime(params.kind === 'harvester' ? 0.045 + sr * 0.05 : 0.02 + sr * 0.035, now, 0.09);
+      nodes.masterGain.gain.setTargetAtTime(0.088 * (params.throttle ? 1.18 : 0.92), now, 0.09);
+    } else if (params.kind === 'prop_plane') {
+      // Chopping propeller blades + piston/turboprop hum (Hürkuş, Cessna, Crop)
+      const f = 54 + sr * 92;
+      nodes.osc1.frequency.setTargetAtTime(f, now, 0.06);
+      nodes.osc2.frequency.setTargetAtTime(f * 2.0, now, 0.06);
+      nodes.subOsc.frequency.setTargetAtTime(f * 0.5, now, 0.06);
+      nodes.lfoOsc.frequency.setTargetAtTime(16 + sr * 26, now, 0.06);
+      nodes.lfoGain.gain.setTargetAtTime(0.028, now, 0.06);
+      nodes.filter.frequency.setTargetAtTime(240 + sr * 560, now, 0.08);
+      nodes.turboGain.gain.setTargetAtTime(0.01 * sr, now, 0.08);
+      nodes.turboOsc.frequency.setTargetAtTime(700 + sr * 900, now, 0.08);
+      nodes.noiseFilter.frequency.setTargetAtTime(320 + sr * 650, now, 0.08);
+      nodes.noiseGain.gain.setTargetAtTime(0.045 + sr * 0.09, now, 0.08);
+      nodes.masterGain.gain.setTargetAtTime(0.082 * throttleBoost, now, 0.08);
+    } else if (params.kind === 'airliner') {
+      // Widebody / narrowbody turbofan jet roar + fan whine (A380, B787, B737 MAX, A320neo)
+      const f = 82 + sr * 115;
+      nodes.osc1.frequency.setTargetAtTime(f, now, 0.12);
+      nodes.osc2.frequency.setTargetAtTime(f * 1.5, now, 0.12);
+      nodes.subOsc.frequency.setTargetAtTime(48 + sr * 38, now, 0.12);
+      nodes.filter.frequency.setTargetAtTime(280 + sr * 640, now, 0.12);
+      nodes.turboOsc.frequency.setTargetAtTime(620 + sr * 1350, now, 0.12);
+      nodes.turboGain.gain.setTargetAtTime(0.018 + sr * 0.036, now, 0.12);
+      nodes.noiseFilter.frequency.setTargetAtTime(260 + sr * 920, now, 0.1);
+      nodes.noiseGain.gain.setTargetAtTime(0.11 + sr * 0.24, now, 0.1);
+      nodes.masterGain.gain.setTargetAtTime(0.095 * (params.throttle ? 1.22 : 0.85), now, 0.1);
+    } else if (params.kind === 'fighter') {
+      // Screaming supersonic afterburner jet (F-35, TAI KAAN, F-16)
+      const f = 96 + sr * 180;
+      nodes.osc1.frequency.setTargetAtTime(f, now, 0.06);
+      nodes.osc2.frequency.setTargetAtTime(f * 1.52, now, 0.06);
+      nodes.subOsc.frequency.setTargetAtTime(52 + sr * 62, now, 0.06);
+      nodes.filter.frequency.setTargetAtTime(420 + sr * 1450, now, 0.07);
+      nodes.turboOsc.frequency.setTargetAtTime(980 + sr * 2400, now, 0.07);
+      nodes.turboGain.gain.setTargetAtTime(0.025 + sr * 0.048, now, 0.07);
+      nodes.noiseFilter.frequency.setTargetAtTime(380 + sr * 1850, now, 0.06);
+      nodes.noiseGain.gain.setTargetAtTime((params.throttle ? 0.24 : 0.11) + sr * 0.22, now, 0.06);
+      nodes.masterGain.gain.setTargetAtTime(0.11 * (params.throttle ? 1.25 : 0.88), now, 0.06);
+    }
+  }
+
+  public playExhaustPop(intensity = 0.7) {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const dur = 0.09;
+    const bufferSize = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.22));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(280 + Math.random() * 190, ctx.currentTime);
+    filter.Q.setValueAtTime(1.4, ctx.currentTime);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(Math.min(0.24, 0.13 * intensity), ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start();
+  }
+
+  public playTurboBlowOff(engineLevel = 2) {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const dur = 0.26;
+    const bufferSize = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const env = Math.sin((i / bufferSize) * Math.PI) * Math.exp(-i / (bufferSize * 0.52));
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(2600, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(1250, ctx.currentTime + dur);
+    filter.Q.setValueAtTime(2.6, ctx.currentTime);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(engineLevel >= 3 ? 0.11 : 0.075, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start();
+  }
+
+  public playSpeedBump(intensity = 0.6) {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Double suspension thump (front axle then rear axle!)
+    [0, 0.11].forEach((offset, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(idx === 0 ? 115 : 98, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(38, now + offset + 0.09);
+      gain.gain.setValueAtTime(Math.min(0.22, 0.14 * intensity), now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.1);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.11);
+    });
   }
 }
 

@@ -33,6 +33,7 @@ interface BuildingActivityModalProps {
   interiorId: InteriorId;
   playerCash: number;
   unlockedVehicles: VehicleId[];
+  rentedVehicles?: VehicleId[];
   selectedVehicle: VehicleId;
   unlockedWeapons?: WeaponId[];
   selectedWeapon?: WeaponId;
@@ -44,6 +45,7 @@ interface BuildingActivityModalProps {
   onBarberService: (cost: number, respectGain: number) => void;
   onBuyDirectProduct: (productId: ProductId, cost: number, respectGain: number) => void;
   onSpawnGarageVehicle: (vehicleId: VehicleId) => void;
+  onRentVehicle?: (vehicleId: VehicleId, rentPrice: number) => void;
   onPurchaseVehicle?: (vehicleId: VehicleId, price: number) => void;
   onCustomizeVehicle?: (vehicleId: VehicleId, next: VehicleCustomization, cost: number) => void;
   onRepairVehicle?: (cost: number) => void;
@@ -57,6 +59,7 @@ export function BuildingActivityModal({
   interiorId,
   playerCash,
   unlockedVehicles,
+  rentedVehicles = [],
   selectedVehicle,
   unlockedWeapons = ['yumruk'],
   selectedWeapon = 'yumruk',
@@ -68,6 +71,7 @@ export function BuildingActivityModal({
   onBarberService,
   onBuyDirectProduct,
   onSpawnGarageVehicle,
+  onRentVehicle,
   onPurchaseVehicle,
   onCustomizeVehicle,
   onRepairVehicle,
@@ -257,7 +261,7 @@ export function BuildingActivityModal({
     }
 
     if (interiorId === 'oto_galeri') {
-      const catalog = VEHICLES.filter((v) => v.id !== 'police');
+      const catalog = VEHICLES.filter((v) => v.showroomVisible);
       return (
         <div className="space-y-3">
           <div className="flex items-center gap-3 text-sky-400">
@@ -270,18 +274,33 @@ export function BuildingActivityModal({
               </p>
             </div>
           </div>
+          <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-200">
+            <strong>5 otomobil</strong>, <strong>3 motosiklet</strong> ve kiralandıktan sonra satın alınabilen <strong>New Holland / Massey Ferguson traktör &amp; biçerdöverler</strong> galeride!
+          </div>
           <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
             {catalog.map((veh) => {
               const owned = unlockedVehicles.includes(veh.id);
+              const rented = rentedVehicles.includes(veh.id);
+              const isFarm = Boolean(veh.farmMachine);
+              const rentPrice = veh.rentPrice ?? 500;
               const canAfford = playerCash >= veh.price;
+              const canAffordRent = playerCash >= rentPrice;
               return (
                 <div
                   key={veh.id}
-                  className="flex items-center justify-between rounded-xl border border-slate-700 bg-[#171E2B] px-3.5 py-2.5"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-700 bg-[#171E2B] px-3.5 py-2.5"
                 >
                   <div className="min-w-0 pr-2">
                     <div className="text-sm font-bold text-white truncate">{veh.name}</div>
-                    <div className="text-[11px] text-slate-400">{veh.category}</div>
+                    <div className="text-[11px] text-slate-400">
+                      {veh.category}
+                      {isFarm && !owned && !rented && (
+                        <span className="ml-1.5 text-amber-300">· Önce kirala</span>
+                      )}
+                      {isFarm && !owned && rented && (
+                        <span className="ml-1.5 text-emerald-300">· Kiralandı</span>
+                      )}
+                    </div>
                   </div>
                   {owned ? (
                     <button
@@ -294,6 +313,40 @@ export function BuildingActivityModal({
                     >
                       Kapıda Çıkar
                     </button>
+                  ) : isFarm && !rented ? (
+                    <button
+                      disabled={!canAffordRent || !onRentVehicle}
+                      onClick={() => {
+                        soundEngine.playCashReward();
+                        onRentVehicle?.(veh.id, rentPrice);
+                      }}
+                      className="shrink-0 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:opacity-35 hover:bg-sky-400"
+                    >
+                      Kirala ({formatTurkishCash(rentPrice)})
+                    </button>
+                  ) : isFarm && rented ? (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        onClick={() => {
+                          soundEngine.playMissionSuccess();
+                          onSpawnGarageVehicle(veh.id);
+                          onClose();
+                        }}
+                        className="rounded-lg bg-emerald-500/20 border border-emerald-500/40 px-2.5 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/30"
+                      >
+                        Kapıda Çıkar
+                      </button>
+                      <button
+                        disabled={!canAfford || !onPurchaseVehicle}
+                        onClick={() => {
+                          soundEngine.playCashReward();
+                          onPurchaseVehicle?.(veh.id, veh.price);
+                        }}
+                        className="rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-slate-950 disabled:opacity-35 hover:bg-amber-400"
+                      >
+                        Satın Al ({formatTurkishCash(veh.price)})
+                      </button>
+                    </div>
                   ) : (
                     <button
                       disabled={!canAfford || !onPurchaseVehicle}
@@ -351,13 +404,16 @@ export function BuildingActivityModal({
       const canRepair = needsRepair && playerCash >= repairCost;
 
       const activeDef = VEHICLES.find((v) => v.id === selectedVehicle) ?? VEHICLES[0];
+      const isCarOrSuv = activeDef.vehicleClass === 'car' || activeDef.vehicleClass === 'suv';
       const currentCust: VehicleCustomization = vehicleCustomizations[selectedVehicle] ?? {
         color: activeDef.colorPrimary,
         engineLevel: 1,
         brakeLevel: 1,
         handlingLevel: 1,
+        bodyKit: 0,
       };
       const paintCost = isMechanic ? 150 : 450;
+      const bodyKitCost = isMechanic ? 250 : 650;
       const upgradeCost = isMechanic ? 400 : 950;
 
       return (
@@ -443,7 +499,18 @@ export function BuildingActivityModal({
           )}
 
           {garageTab === 'customize' && onCustomizeVehicle && (
-            <div className="space-y-3">
+            !isCarOrSuv ? (
+              <div className="rounded-xl border border-amber-500/40 bg-[#171E2B] p-4 space-y-2 text-center">
+                <div className="text-sm font-bold text-amber-300">{activeDef.name}</div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Hız, motor ve görünüm modifiyesi sadece <span className="font-bold text-white">otomobil ve SUV</span> araçlara uygulanır.
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Modifiye yapmak için <span className="text-amber-400 font-semibold">Garaj Filosu</span> sekmesinden bir otomobil veya SUV seç.
+                </p>
+              </div>
+            ) : (
+            <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
               <div className="rounded-xl border border-slate-700 bg-[#171E2B] p-3 space-y-2">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-200">
                   <span className="flex items-center gap-1.5">
@@ -479,11 +546,68 @@ export function BuildingActivityModal({
                 </div>
               </div>
 
+              <div className="rounded-xl border border-slate-700 bg-[#171E2B] p-3 space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-200">
+                  <span>Dış Görünüm / Bodykit</span>
+                  <span className="font-mono text-amber-400">{formatTurkishCash(bodyKitCost)}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { kit: 0, label: 'Standart', desc: 'Fabrika' },
+                    { kit: 1, label: 'Spor Aero', desc: 'Splitter & Ek' },
+                    { kit: 2, label: 'Yarış GT', desc: 'Kanat & 4 Egzoz' },
+                  ].map((opt) => {
+                    const activeKit = (currentCust.bodyKit ?? 0) === opt.kit;
+                    const cost = opt.kit === 0 ? 0 : bodyKitCost;
+                    return (
+                      <button
+                        key={opt.kit}
+                        type="button"
+                        disabled={activeKit || playerCash < cost}
+                        onClick={() => {
+                          soundEngine.playToolWork();
+                          onCustomizeVehicle(
+                            selectedVehicle,
+                            { ...currentCust, bodyKit: opt.kit },
+                            cost
+                          );
+                        }}
+                        className={`rounded-lg border px-2 py-2 text-center transition disabled:opacity-50 ${
+                          activeKit
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                            : 'border-slate-600 bg-slate-900/60 text-slate-200 hover:border-amber-400/60'
+                        }`}
+                      >
+                        <div className="text-[11px] font-bold">{opt.label}</div>
+                        <div className="text-[10px] text-slate-400">{opt.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="space-y-2">
                 {[
-                  { key: 'engineLevel' as const, label: 'Motor & Turbo Gücü' },
-                  { key: 'brakeLevel' as const, label: 'Spor Fren Balatası' },
-                  { key: 'handlingLevel' as const, label: 'Süspansiyon & Yol Tutuş' },
+                  {
+                    key: 'engineLevel' as const,
+                    label: 'Motor & Egzoz Gücü',
+                    sub: (lvl: number) =>
+                      lvl === 1
+                        ? 'Sv.1 Standart · Normal Egzoz'
+                        : lvl === 2
+                          ? 'Sv.2 Turbo Spor · +%20 Hız & Çatırtı'
+                          : 'Sv.3 Süper / W16 · +%40 Hız & Patlama Sesi',
+                  },
+                  {
+                    key: 'brakeLevel' as const,
+                    label: 'Spor Fren Balatası',
+                    sub: (lvl: number) => `Seviye ${lvl}/3`,
+                  },
+                  {
+                    key: 'handlingLevel' as const,
+                    label: 'Süspansiyon & Yol Tutuş',
+                    sub: (lvl: number) => `Seviye ${lvl}/3`,
+                  },
                 ].map((upg) => {
                   const lvl = currentCust[upg.key];
                   const isMax = lvl >= 3;
@@ -492,9 +616,9 @@ export function BuildingActivityModal({
                       key={upg.key}
                       className="flex items-center justify-between rounded-xl border border-slate-700 bg-[#171E2B] px-3 py-2"
                     >
-                      <div>
+                      <div className="pr-2">
                         <div className="text-xs font-bold text-white">{upg.label}</div>
-                        <div className="text-[11px] text-amber-400">Seviye {lvl}/3</div>
+                        <div className="text-[11px] text-amber-400">{upg.sub(lvl)}</div>
                       </div>
                       <button
                         type="button"
@@ -507,7 +631,7 @@ export function BuildingActivityModal({
                             upgradeCost
                           );
                         }}
-                        className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:opacity-35 hover:bg-amber-400"
+                        className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:opacity-35 hover:bg-amber-400"
                       >
                         {isMax ? 'Maksimum' : `Yükselt (${formatTurkishCash(upgradeCost)})`}
                       </button>
@@ -516,6 +640,7 @@ export function BuildingActivityModal({
                 })}
               </div>
             </div>
+            )
           )}
 
           {garageTab === 'fleet' && (

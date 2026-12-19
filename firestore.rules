@@ -37,19 +37,29 @@ service cloud.firestore {
 
     function isValidVehicle(vehicle) {
       return vehicle in [
-        'tofas', 'ix35', 'motor', 'bisiklet', 'forklift',
-        'havalimani_araci', 'sedan', 'coupe', 'van', 'sport'
+        'tofas', 'bmw_m3', 'ix35', 'peugeot_307', 'megane_4',
+        'bmw_s1000rr', 'yamaha_r7', 'yamaha_r6',
+        'motor', 'bisiklet', 'forklift',
+        'havalimani_araci', 'sedan', 'coupe', 'van', 'sport',
+        'traktor', 'ekskavator', 'damperli_kamyon',
+        'nh_60_66s', 'mf_6s', 'mf_5s', 'nh_t110', 'nh_t55', 'nh_590', 'nh_5080'
       ];
     }
 
     function isValidRoomVehicle(vehicle) {
       return vehicle in [
-        'none', 'tofas', 'ix35', 'motor', 'bisiklet', 'forklift',
+        'none', 'tofas', 'bmw_m3', 'ix35', 'peugeot_307', 'megane_4',
+        'bmw_s1000rr', 'yamaha_r7', 'yamaha_r6',
+        'motor', 'bisiklet', 'forklift',
         'havalimani_araci', 'sedan', 'coupe', 'van', 'sport',
+        'traktor', 'ekskavator', 'damperli_kamyon',
+        'nh_60_66s', 'mf_6s', 'mf_5s', 'nh_t110', 'nh_t55', 'nh_590', 'nh_5080',
         'police',
         'plane_prop', 'plane_jet', 'plane_crop', 'plane_stunt', 'plane_cargo',
         'plane_airliner', 'plane_fighter', 'plane_seaplane', 'plane_twin', 'plane_glider',
-        'plane_bush', 'plane_vintage', 'plane_rescue', 'plane_fire', 'plane_vip'
+        'plane_bush', 'plane_vintage', 'plane_rescue', 'plane_fire', 'plane_vip',
+        'plane_b787', 'plane_b737_max', 'plane_a380', 'plane_a320', 'plane_a320neo',
+        'plane_f35', 'plane_kaan', 'plane_hurkus', 'plane_f16'
       ];
     }
 
@@ -82,7 +92,7 @@ service cloud.firestore {
     }
 
     function isValidVehicleCustomizations(cust) {
-      return cust is map && cust.keys().size() <= 12;
+      return cust is map && cust.keys().size() <= 28;
     }
 
     function isValidJobRanks(ranks) {
@@ -103,12 +113,28 @@ service cloud.firestore {
         && data.selectedRole is string && data.selectedRole.size() <= 32 && isValidRole(data.selectedRole)
         && data.selectedVehicle is string && data.selectedVehicle.size() <= 32 && isValidVehicle(data.selectedVehicle)
         && data.unlockedVehicles is list
-        && data.unlockedVehicles.size() >= 1 && data.unlockedVehicles.size() <= 10
+        && data.unlockedVehicles.size() >= 1 && data.unlockedVehicles.size() <= 26
         && data.unlockedVehicles[0] is string
         && data.unlockedVehicles.hasOnly([
-          'tofas', 'ix35', 'motor', 'bisiklet', 'forklift',
-          'havalimani_araci', 'sedan', 'coupe', 'van', 'sport'
+          'tofas', 'bmw_m3', 'ix35', 'peugeot_307', 'megane_4',
+          'bmw_s1000rr', 'yamaha_r7', 'yamaha_r6',
+          'motor', 'bisiklet', 'forklift',
+          'havalimani_araci', 'sedan', 'coupe', 'van', 'sport',
+          'traktor', 'ekskavator', 'damperli_kamyon',
+          'nh_60_66s', 'mf_6s', 'mf_5s', 'nh_t110', 'nh_t55', 'nh_590', 'nh_5080'
         ])
+        && (!('rentedVehicles' in data) || (
+          data.rentedVehicles is list
+          && data.rentedVehicles.size() <= 26
+          && data.rentedVehicles.hasOnly([
+            'tofas', 'bmw_m3', 'ix35', 'peugeot_307', 'megane_4',
+            'bmw_s1000rr', 'yamaha_r7', 'yamaha_r6',
+            'motor', 'bisiklet', 'forklift',
+            'havalimani_araci', 'sedan', 'coupe', 'van', 'sport',
+            'traktor', 'ekskavator', 'damperli_kamyon',
+            'nh_60_66s', 'mf_6s', 'mf_5s', 'nh_t110', 'nh_t55', 'nh_590', 'nh_5080'
+          ])
+        ))
         && (!('selectedWeapon' in data) || (data.selectedWeapon is string && data.selectedWeapon.size() <= 24 && isValidWeapon(data.selectedWeapon)))
         && (!('unlockedWeapons' in data) || (
           data.unlockedWeapons is list
@@ -170,8 +196,8 @@ service cloud.firestore {
         && data.displayName is string
         && data.displayName.size() >= 2 && data.displayName.size() <= 32
         && data.role is string && data.role.size() <= 32 && isValidRole(data.role)
-        && data.x is number && data.x >= -6000 && data.x <= 6000
-        && data.y is number && data.y >= -6000 && data.y <= 6000
+        && data.x is number && data.x >= -6600 && data.x <= 6600
+        && data.y is number && data.y >= -6600 && data.y <= 6600
         && (!('z' in data) || (data.z is number && data.z >= -50 && data.z <= 800))
         && data.angle is number && data.angle >= -10 && data.angle <= 10
         && data.inVehicle is bool
@@ -219,7 +245,7 @@ service cloud.firestore {
         && incoming().keys().hasOnly([
           'uid', 'displayName', 'cash', 'respect', 'completedMissions',
           'cashierJobsCompleted', 'selectedRole', 'selectedVehicle',
-          'unlockedVehicles', 'selectedWeapon', 'unlockedWeapons', 'weaponAmmo',
+          'unlockedVehicles', 'rentedVehicles', 'selectedWeapon', 'unlockedWeapons', 'weaponAmmo',
           'vehicleCustomizations', 'jobRanks', 'lastDistrict',
           'inventory', 'renderMode',
           'soundEnabled', 'touchSensitivity', 'cameraSensitivity',
@@ -239,7 +265,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'cash', 'respect', 'completedMissions',
           'cashierJobsCompleted', 'selectedRole', 'selectedVehicle',
-          'unlockedVehicles', 'selectedWeapon', 'unlockedWeapons', 'weaponAmmo',
+          'unlockedVehicles', 'rentedVehicles', 'selectedWeapon', 'unlockedWeapons', 'weaponAmmo',
           'vehicleCustomizations', 'jobRanks', 'lastDistrict',
           'inventory', 'renderMode',
           'soundEnabled', 'touchSensitivity', 'cameraSensitivity',

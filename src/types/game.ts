@@ -21,9 +21,32 @@ export type VehicleId =
   | 'coupe'
   | 'van'
   | 'sport'
-  | 'police';
+  | 'police'
+  | 'traktor'
+  | 'ekskavator'
+  | 'damperli_kamyon'
+  | 'bmw_m3'
+  | 'peugeot_307'
+  | 'megane_4'
+  | 'bmw_s1000rr'
+  | 'yamaha_r7'
+  | 'yamaha_r6'
+  | 'nh_60_66s'
+  | 'mf_6s'
+  | 'mf_5s'
+  | 'nh_t110'
+  | 'nh_t55'
+  | 'nh_590'
+  | 'nh_5080';
 
-export type VehicleClass = 'car' | 'suv' | 'motorcycle' | 'bicycle' | 'forklift' | 'service';
+export type VehicleClass =
+  | 'car'
+  | 'suv'
+  | 'motorcycle'
+  | 'bicycle'
+  | 'forklift'
+  | 'service'
+  | 'heavy';
 
 export type AircraftId =
   | 'plane_prop'
@@ -40,7 +63,16 @@ export type AircraftId =
   | 'plane_vintage'
   | 'plane_rescue'
   | 'plane_fire'
-  | 'plane_vip';
+  | 'plane_vip'
+  | 'plane_b787'
+  | 'plane_b737_max'
+  | 'plane_a380'
+  | 'plane_a320'
+  | 'plane_a320neo'
+  | 'plane_f35'
+  | 'plane_kaan'
+  | 'plane_hurkus'
+  | 'plane_f16';
 
 export type AircraftRigClass =
   | 'prop'
@@ -176,6 +208,7 @@ export interface VehicleCustomization {
   engineLevel: number; // 1..3
   brakeLevel: number; // 1..3
   handlingLevel: number; // 1..3
+  bodyKit?: number; // 0 = Standart, 1 = Spor Aero, 2 = Yarış GT
 }
 
 export type VehicleCustomizationMap = Partial<Record<VehicleId, VehicleCustomization>>;
@@ -203,6 +236,11 @@ export interface VehicleDefinition {
   colorPrimary: string;
   colorSecondary: string;
   description: string;
+  showroomVisible?: boolean;
+  bodyStyle?: 'sedan' | 'coupe' | 'suv' | 'hatchback' | 'superbike' | 'classic' | 'tractor' | 'harvester';
+  rentPrice?: number;
+  farmMachine?: boolean;
+  horsePower?: number;
 }
 
 export interface AircraftDefinition {
@@ -219,6 +257,7 @@ export interface AircraftDefinition {
   colorPrimary: string;
   colorAccent: string;
   description: string;
+  powerLabel?: string;
 }
 
 export interface WeaponDefinition {
@@ -295,6 +334,7 @@ export interface PlayerProfile {
   selectedRole: RoleId;
   selectedVehicle: VehicleId;
   unlockedVehicles: VehicleId[];
+  rentedVehicles?: VehicleId[];
   selectedWeapon?: WeaponId;
   unlockedWeapons?: WeaponId[];
   weaponAmmo?: Partial<Record<WeaponId, number>>;
@@ -424,7 +464,11 @@ export interface CityBuilding {
     | 'school'
     | 'dealer'
     | 'gunshop'
-    | 'fuel_depot';
+    | 'fuel_depot'
+    | 'power_plant'
+    | 'quarry_office'
+    | 'port_crane'
+    | 'yemeksepeti';
   enterableId?: InteriorId;
   doorX?: number;
   doorY?: number;
@@ -458,7 +502,13 @@ export interface InteractiveLocation {
     | 'gunshop'
     | 'park'
     | 'viewpoint'
-    | 'school';
+    | 'school'
+    | 'sehitlik'
+    | 'quarry'
+    | 'power_plant'
+    | 'yenisehir'
+    | 'yemeksepeti'
+    | 'field';
   x: number;
   y: number;
   radius: number;
@@ -526,6 +576,9 @@ export interface WorldVehicle {
   occupiedByPlayer: boolean;
   laneDir?: number;
   roadAxis?: 'x' | 'y';
+  hasCargo?: boolean;
+  cargoType?: 'none' | 'farm_soil' | 'aggregate' | 'food_order';
+  bodyKit?: number;
 }
 
 export interface NpcPedestrian {

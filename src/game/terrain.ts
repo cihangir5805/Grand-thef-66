@@ -1,41 +1,49 @@
 export type TerrainSurface = 'asphalt' | 'runway' | 'dirt' | 'grass' | 'rock' | 'water';
 
-export const WORLD_SIZE = 6000;
+export const WORLD_SIZE = 6400;
 export const ROAD_LINES_X = [320, 720, 1120, 1520, 1920, 2320];
 export const ROAD_LINES_Y = [320, 720, 1120, 1520, 1920];
 export const ROAD_WIDTH = 132;
 
 export const AIRPORT_BOUNDS = {
   xMin: 2430,
-  xMax: 4120,
-  yMin: 260,
-  yMax: 2000,
+  xMax: 4280,
+  yMin: 160,
+  yMax: 2800,
 };
 
 export const AIRPORT_APRON = {
   x: 2460,
-  y: 400,
+  y: 360,
   w: 540,
-  h: 1520,
+  h: 1600,
 };
 
-// Main North-South Runway 18/36
+// Extended Main North-South Runway 18/36 (long-haul ready for A380, B787 & fighters)
 export const AIRPORT_RUNWAY = {
-  x: 3120,
-  y: 340,
-  w: 240,
-  h: 1580,
+  x: 3190,
+  y: 180,
+  w: 260,
+  h: 2580,
 };
 
-// Secondary East-West Runway 09/27
+// Extended Secondary East-West Runway 09/27
 export const AIRPORT_RUNWAY_CROSS = {
-  x: 3180,
+  x: 3190,
   y: 1080,
-  w: 860,
-  h: 195,
+  w: 1030,
+  h: 210,
 };
 
-// Southern river/bay channel bridged at x = 1120 & eastern countryside road link
+// East Widebody & Military Jet Apron Pads (north & south of cross runway)
+export const AIRPORT_EAST_APRON = {
+  x: 3400,
+  y: 380,
+  w: 720,
+  h: 1820,
+};
+
+// Southern river/bay channel bridged at x = 1120
 export const BAY_BOUNDS = {
   xMin: 0,
   xMax: 2440,
@@ -45,32 +53,78 @@ export const BAY_BOUNDS = {
   bridgeHalfW: 76,
 };
 
-// Expanded World & West Continent (Batı Ada Kıtası) Road Network
+// Sacred Landmark: Kasaba Şehitliği (strictly kept clear of dirt roads)
+export const SEHITLIK_BOUNDS = {
+  x: 1320,
+  y: 2760,
+  radius: 150,
+};
+
+// Toprak ve Agrega Ocağı (Soil & Aggregate Quarry)
+export const QUARRY_BOUNDS = {
+  xMin: 4320,
+  xMax: 4960,
+  yMin: 1960,
+  yMax: 2560,
+  centerX: 4620,
+  centerY: 2240,
+};
+
+// Termik & Enerji Santrali (Power Plant & Aggregate Drop-off)
+export const POWER_PLANT_BOUNDS = {
+  xMin: 4400,
+  xMax: 4980,
+  yMin: 3060,
+  yMax: 3580,
+  centerX: 4680,
+  centerY: 3320,
+};
+
+// 2nd City District: Yenişehir Sanayi & Liman
+export const YENISEHIR_BOUNDS = {
+  xMin: 4380,
+  xMax: 6080,
+  yMin: 4040,
+  yMax: 5740,
+};
+
+export const YENISEHIR_ROAD_X = [4660, 5200, 5740];
+export const YENISEHIR_ROAD_Y = [4320, 4860, 5400];
+
+// Yemeksepeti Courier Hub inside Yenişehir 2nd City (north of y=4320 road, east of x=5200 road)
+export const YEMEKSEPETI_BOUNDS = {
+  x: 5470,
+  y: 4295,
+  hubX: 5470,
+  hubY: 4255,
+};
+
+// Agricultural Field Plots around Yenişehir outskirts (Tarım Tarlaları)
+export const YENISEHIR_FIELDS: Array<{ x: number; y: number; w: number; h: number; crop: 'wheat' | 'green' }> = [
+  { x: 5120, y: 3180, w: 460, h: 310, crop: 'wheat' },
+  { x: 5640, y: 3180, w: 440, h: 310, crop: 'green' },
+  { x: 5120, y: 3560, w: 460, h: 320, crop: 'green' },
+  { x: 5640, y: 3560, w: 440, h: 320, crop: 'wheat' },
+  { x: 3560, y: 4220, w: 480, h: 350, crop: 'wheat' },
+  { x: 3560, y: 4640, w: 480, h: 350, crop: 'green' },
+];
+
+// Clean, strictly positive rural & mountain dirt road network (zero overlap with Kasaba Şehitliği)
 export const DIRT_ROAD_POINTS: Array<[number, number]> = [
-  [1120, 2560],
-  [1120, 2980],
-  [1640, 2980],
-  [2150, 3260],
-  [2560, 2980],
-  [3420, 3110],
-  [3620, 2460],
-  [2920, 2380],
-  [3620, 2460],
-  [4280, 2120],
-  [4380, 1280],
-  [4260, 520],
-  [3820, 180],
-  [2600, 180],
-  [2320, 320],
-  // West Continent (Batı Ada Kıtası) Extension Roads
-  [-400, 1200],
-  [-1200, 1500],
-  [-2200, 2200],
-  [-3000, 3100],
-  [-2400, 4200],
-  [-1400, 4800],
-  [400, 5200],
-  [1800, 5400],
+  [1120, 2560], // bridge south landing (200px west of Şehitlik center 1320,2760)
+  [1120, 3120], // runs straight south past Şehitlik
+  [1640, 3120], // south of Battal's farm (360px+ south of Şehitlik)
+  [2150, 3340], // Güney Yayla Şantiyesi
+  [2560, 3120], // Hayvan Çiftliği
+  [3420, 3180], // Mermer Atölyesi
+  [3680, 2580], // Seyir Tepesi
+  [4240, 2320], // approach to Toprak ve Agrega Ocağı
+  [4580, 2260], // Toprak ve Agrega Ocağı apron
+  [4480, 1460], // east perimeter of airport
+  [4320, 560],  // northeast scenic bend
+  [3820, 190],  // north mountain bypass
+  [2600, 190],  // north bypass toward town
+  [2320, 320],  // connects to town northeast avenue
 ];
 
 function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -110,8 +164,15 @@ export function isOnPavedRoad(x: number, y: number): boolean {
   ) {
     return true;
   }
-  // East parking pads off cross runway
-  if (x >= 3360 && x <= 3860 && y >= 860 && y <= 1520) return true;
+  // East widebody & fighter parking pads off cross runway
+  if (
+    x >= AIRPORT_EAST_APRON.x &&
+    x <= AIRPORT_EAST_APRON.x + AIRPORT_EAST_APRON.w &&
+    y >= AIRPORT_EAST_APRON.y &&
+    y <= AIRPORT_EAST_APRON.y + AIRPORT_EAST_APRON.h
+  ) {
+    return true;
+  }
   // Connector roads from town to airport
   if (x >= 2320 && x <= 2500 && y >= 1150 && y <= 1290) return true;
   if (x >= 2320 && x <= 2500 && y >= 1650 && y <= 1780) return true;
@@ -122,6 +183,19 @@ export function isOnPavedRoad(x: number, y: number): boolean {
     y <= 2600
   ) {
     return true;
+  }
+  // East Industrial Highway linking Airport -> Quarry -> Power Plant -> Yenişehir
+  if (Math.abs(x - 4660) <= half && y >= 1115 && y <= 5500) return true;
+  // Airport Cross-Runway East connector to Industrial Highway
+  if (x >= 4020 && x <= 4726 && Math.abs(y - 1180) <= half) return true;
+  // Concrete Plant East connector to Industrial Highway
+  if (x >= 2850 && x <= 4726 && Math.abs(y - 2280) <= 58) return true;
+  // 2nd City (Yenişehir) Grid Roads
+  for (const rx of YENISEHIR_ROAD_X) {
+    if (y >= 4040 && y <= 5740 && Math.abs(x - rx) <= half) return true;
+  }
+  for (const ry of YENISEHIR_ROAD_Y) {
+    if (x >= 4380 && x <= 6080 && Math.abs(y - ry) <= half) return true;
   }
   return false;
 }
@@ -151,6 +225,15 @@ export function isInsideAirport(x: number, y: number): boolean {
   );
 }
 
+export function isInsideYeniSehir(x: number, y: number): boolean {
+  return (
+    x >= YENISEHIR_BOUNDS.xMin &&
+    x <= YENISEHIR_BOUNDS.xMax &&
+    y >= YENISEHIR_BOUNDS.yMin &&
+    y <= YENISEHIR_BOUNDS.yMax
+  );
+}
+
 export function isWaterAt(x: number, y: number): boolean {
   if (
     x >= BAY_BOUNDS.xMin &&
@@ -165,14 +248,37 @@ export function isWaterAt(x: number, y: number): boolean {
 }
 
 /**
- * Deterministic terrain elevation: flat in the urban town basin & expanded international airport,
- * gentle plateaus at Çiftlik, Hayvan Çiftliği, Beton Santrali, and Mermer Atölyesi,
+ * Deterministic terrain elevation: flat in Merkez, Airport, Industrial Highway, Quarry, Power Plant,
+ * Yenişehir 2nd city, and Kasaba Şehitliği; gentle plateaus at rural farms & workshops;
  * rising into scenic Turkish mountains & hills along the outer edges.
  */
 export function getTerrainHeight(x: number, y: number): number {
-  if (x >= 120 && x <= 4140 && y >= 140 && y <= 2040) {
+  // Flat Merkez town + Extended Airport basin
+  if (x >= 120 && x <= 4280 && y >= 140 && y <= 2040) {
     return 0;
   }
+  if (x >= 3020 && x <= 4280 && y >= 140 && y <= 2840) {
+    return 0;
+  }
+  // Flat Yenişehir 2nd city basin
+  if (x >= YENISEHIR_BOUNDS.xMin - 80 && x <= YENISEHIR_BOUNDS.xMax + 80 && y >= YENISEHIR_BOUNDS.yMin - 80 && y <= YENISEHIR_BOUNDS.yMax + 80) {
+    return 0;
+  }
+  // Flat Industrial Highway & Quarry / Power Plant corridor
+  if (x >= 4260 && x <= 5040 && y >= 1080 && y <= 4120) {
+    return 0;
+  }
+  if (x >= 2800 && x <= 4760 && Math.abs(y - 2280) <= 130) {
+    return 0;
+  }
+  if (x >= 3980 && x <= 4760 && Math.abs(y - 1180) <= 130) {
+    return 0;
+  }
+  // Flat serene Şehitlik grounds
+  if (Math.hypot(x - SEHITLIK_BOUNDS.x, y - SEHITLIK_BOUNDS.y) <= SEHITLIK_BOUNDS.radius + 35) {
+    return 0;
+  }
+  // Bay water & bridge
   if (x <= BAY_BOUNDS.xMax && y >= BAY_BOUNDS.yMin && y <= BAY_BOUNDS.yMax) {
     return Math.abs(x - BAY_BOUNDS.bridgeX) <= BAY_BOUNDS.bridgeHalfW ? 2.5 : -4;
   }
@@ -186,21 +292,32 @@ export function getTerrainHeight(x: number, y: number): number {
   const blend = Math.min(1, edgeDist / 260);
   if (blend <= 0) return 0;
 
+  // Smooth transition near Yenişehir & Industrial Corridor so hills don't abruptly cliff
+  const corridorClearX = Math.max(0, Math.min(Math.abs(x - 4660) - 340, 260)) / 260;
+  const yeniClear =
+    Math.hypot(
+      Math.max(0, YENISEHIR_BOUNDS.xMin - x, x - YENISEHIR_BOUNDS.xMax),
+      Math.max(0, YENISEHIR_BOUNDS.yMin - y, y - YENISEHIR_BOUNDS.yMax)
+    ) / 280;
+  const sehitlikClear =
+    Math.max(0, Math.hypot(x - SEHITLIK_BOUNDS.x, y - SEHITLIK_BOUNDS.y) - SEHITLIK_BOUNDS.radius) / 180;
+  const flatBlend = Math.min(1, corridorClearX, yeniClear, sehitlikClear);
+
   const ridge1 = Math.sin(x * 0.0028 + 0.4) * Math.cos(y * 0.0025 - 0.3);
   const ridge2 = Math.sin(x * 0.0061 - y * 0.0049) * 0.45;
   const valley = Math.cos((x + y) * 0.0018) * 0.5 + 0.5;
-  const baseHills = 38 + ridge1 * 72 + ridge2 * 40 + valley * 58;
+  const baseHills = 36 + ridge1 * 68 + ridge2 * 38 + valley * 54;
 
   const roadDist = distanceToDirtRoad(x, y);
-  const roadSmooth = roadDist < 95 ? Math.max(0.38, roadDist / 95) : 1;
+  const roadSmooth = roadDist < 95 ? Math.max(0.35, roadDist / 95) : 1;
 
   // Flatten farm, livestock, concrete plant, marble workshop & construction plateaus
   const plateaus: Array<[number, number, number, number]> = [
-    [1640, 2900, 210, 0.25], // Çiftlik
-    [2560, 2900, 210, 0.28], // Hayvan Çiftliği
-    [2920, 2280, 200, 0.22], // Beton Santrali
-    [3420, 3020, 195, 0.46], // Mermer Atölyesi
-    [2150, 3220, 185, 0.45], // Güney Yayla Şantiyesi
+    [1640, 2900, 230, 0.2], // Çiftlik
+    [2560, 2900, 220, 0.24], // Hayvan Çiftliği
+    [2920, 2280, 220, 0.16], // Beton Santrali
+    [3420, 3020, 200, 0.42], // Mermer Atölyesi
+    [2150, 3220, 195, 0.38], // Güney Yayla Şantiyesi
   ];
 
   let plateauFactor = 1;
@@ -210,7 +327,7 @@ export function getTerrainHeight(x: number, y: number): number {
     }
   }
 
-  return Math.max(0, baseHills * blend * roadSmooth * plateauFactor);
+  return Math.max(0, baseHills * blend * flatBlend * roadSmooth * plateauFactor);
 }
 
 export function getTerrainSlope(x: number, y: number): { gx: number; gy: number } {
@@ -229,6 +346,14 @@ export function getTerrainSurface(x: number, y: number): TerrainSurface {
   if (isWaterAt(x, y)) return 'water';
   if (isOnRunway(x, y)) return 'runway';
   if (isOnPavedRoad(x, y)) return 'asphalt';
+  if (
+    x >= QUARRY_BOUNDS.xMin &&
+    x <= QUARRY_BOUNDS.xMax &&
+    y >= QUARRY_BOUNDS.yMin &&
+    y <= QUARRY_BOUNDS.yMax
+  ) {
+    return 'dirt';
+  }
   if (distanceToDirtRoad(x, y) <= 58) return 'dirt';
   const h = getTerrainHeight(x, y);
   if (h > 64) return 'rock';
@@ -245,7 +370,7 @@ export function getSurfacePhysics(surface: TerrainSurface): {
     case 'runway':
       return { grip: 1.0, speedMultiplier: 1.0, drag: 0.21 };
     case 'dirt':
-      return { grip: 0.74, speedMultiplier: 0.87, drag: 0.33 };
+      return { grip: 0.76, speedMultiplier: 0.88, drag: 0.32 };
     case 'grass':
       return { grip: 0.78, speedMultiplier: 0.83, drag: 0.37 };
     case 'rock':
