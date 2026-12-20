@@ -72,7 +72,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           onClick={onPauseToggle}
           title="Duraklat (ESC / P)"
           aria-label="Duraklat"
-          className="h-7 w-7 rounded-lg bg-black/20 hover:bg-black/40 active:scale-95 backdrop-blur-[2px] border border-white/10 text-slate-100 flex items-center justify-center transition-all shadow-sm"
+          className="h-7 w-7 rounded-lg bg-black/20 hover:bg-black/40 active:scale-95 border border-white/10 text-slate-100 flex items-center justify-center transition-colors shadow-sm"
         >
           <Pause className="w-3.5 h-3.5" />
         </button>
@@ -82,7 +82,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           onClick={onToggleRenderMode}
           title="2D / 3D Mod Değiştir"
           aria-label="2D / 3D Değiştir"
-          className="h-7 px-2 rounded-lg bg-black/20 hover:bg-black/40 active:scale-95 backdrop-blur-[2px] border border-white/10 text-[10px] font-bold text-[#E5A93C] flex items-center gap-1 transition-all shadow-sm whitespace-nowrap"
+          className="h-7 px-2 rounded-lg bg-black/20 hover:bg-black/40 active:scale-95 border border-white/10 text-[10px] font-bold text-[#E5A93C] flex items-center gap-1 transition-colors shadow-sm whitespace-nowrap"
         >
           {currentMode === '3d' ? <Box className="w-3 h-3" /> : <Layers className="w-3 h-3" />}
           <span>{currentMode === '3d' ? '3D' : '2D'}</span>
@@ -93,7 +93,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {(hud.activeMission || hud.activeInteriorName) && (
         <aside
           aria-label="Görev Bilgisi"
-          className="fixed top-[138px] sm:top-[148px] left-2 sm:left-3 z-20 pointer-events-auto max-w-[140px] sm:max-w-[180px] rounded-lg bg-black/20 backdrop-blur-[2px] border border-white/10 px-2 py-0.5 shadow-sm"
+          className="fixed top-[138px] sm:top-[148px] left-2 sm:left-3 z-20 pointer-events-auto max-w-[140px] sm:max-w-[180px] rounded-lg bg-black/20 border border-white/10 px-2 py-0.5 shadow-sm"
         >
           <div className="flex items-center gap-1 text-[9px] font-semibold text-slate-200 truncate">
             <MapPin className="w-2.5 h-2.5 text-[#E5A93C] shrink-0" />
@@ -116,7 +116,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* Top-Right Corner: Ultra-Compact Glassmorphic Stats, Weapon Switching, 2D/3D & Pause (transparent up to 20%) */}
       <div className="fixed top-2 right-2 sm:right-3 z-30 pt-safe flex flex-col items-end gap-1 pointer-events-none">
-        <div className="flex items-center gap-1 sm:gap-1.5 rounded-xl border border-white/10 bg-black/20 backdrop-blur-[2px] px-2 py-1 pointer-events-auto shadow-sm">
+        <div className="flex items-center gap-1 sm:gap-1.5 rounded-xl border border-white/10 bg-black/20 px-2 py-1 pointer-events-auto shadow-sm">
           {/* Money in Top-Right Corner */}
           <span className="font-mono-num text-[11px] sm:text-xs font-black text-[#E5A93C] whitespace-nowrap pr-0.5">
             {formatTurkishCash(profile.cash)}
@@ -223,7 +223,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         {hud.inVehicle && !hud.activeInteriorName && (
           <aside
             aria-label="Araç Bilgisi"
-            className="pointer-events-none max-w-[150px] sm:max-w-[170px] rounded-xl border border-white/10 bg-black/20 backdrop-blur-[2px] px-2 py-1 shadow-sm"
+            className="pointer-events-none max-w-[150px] sm:max-w-[170px] rounded-xl border border-white/10 bg-black/20 px-2 py-1 shadow-sm"
           >
             <div className="flex items-baseline justify-between gap-1.5">
               <div className="flex items-baseline gap-1 min-w-0">

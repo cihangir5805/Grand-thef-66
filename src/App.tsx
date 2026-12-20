@@ -28,6 +28,7 @@ import { CharacterSelectScreen } from './components/CharacterSelectScreen';
 import { SettingsScreen } from './components/SettingsScreen';
 import { PlayableHudSnapshot, PlayableWorld } from './components/PlayableWorld';
 import { GameHUD } from './components/GameHUD';
+import { GameChat } from './components/GameChat';
 import { InventoryModal } from './components/InventoryModal';
 import type { BasketState } from './components/SupermarketModals';
 import type {
@@ -119,6 +120,8 @@ function GameApp() {
     weather: 'gunesli',
     selectedWeapon: 'yumruk',
     weaponAmmo: 0,
+    playerX: 1120,
+    playerY: 1220,
   });
 
   // 1. Firebase Auth Readiness Gate
@@ -495,6 +498,12 @@ function GameApp() {
     void updateRoomMemberState(activeRoom.roomId, user.uid, liveState);
   };
 
+  const handleSendChatMessage = (text: string) => {
+    const clean = text.trim().slice(0, 120);
+    if (clean.length < 2 || !activeRoom || !user) return;
+    void postRoomEvent(activeRoom.roomId, user.uid, profile.displayName, clean, 0);
+  };
+
   const handleExitFromCity = async () => {
     setIsPaused(false);
     setShowInventory(false);
@@ -570,6 +579,15 @@ function GameApp() {
             onOpenInventory={() => setShowInventory(true)}
             onExitToMenu={() => void handleExitFromCity()}
           />
+          {!isPaused && !showInventory && (
+            <GameChat
+              profile={profile}
+              roomEvents={roomEvents}
+              remoteMembers={roomMembers}
+              playerPos={{ x: hud.playerX ?? 1120, y: hud.playerY ?? 1220 }}
+              onSendRoomMessage={handleSendChatMessage}
+            />
+          )}
           {showInventory && (
             <InventoryModal
               inventory={profile.inventory ?? {}}

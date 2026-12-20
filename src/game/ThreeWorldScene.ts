@@ -237,6 +237,11 @@ export class ThreeWorldController {
   private lastState: ThreeWorldSyncState | null = null;
   private envRT: THREE.WebGLRenderTarget;
   private fogExp: THREE.FogExp2;
+  private _seenVehIds = new Set<string>();
+  private _seenPedIds = new Set<string>();
+  private _seenWpIds = new Set<string>();
+  private _seenAnimalIds = new Set<string>();
+  private _seenRemoteIds = new Set<string>();
 
   constructor(container: HTMLElement, quality: GraphicsQuality, initialRoleId = 'erdem') {
     this.container = container;
@@ -273,7 +278,7 @@ export class ThreeWorldController {
     this.scene.environment = this.envRT.texture;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(56, width / height, 2, 7600);
+    this.camera = new THREE.PerspectiveCamera(56, width / height, 4.5, 7600);
     this.camera.position.set(1120, 90, 1220);
 
     this.hemiLight = new THREE.HemisphereLight(0x9ac5f4, 0x262d38, 0.92);
@@ -291,7 +296,8 @@ export class ThreeWorldController {
       this.keyLight.shadow.camera.bottom = -d;
       this.keyLight.shadow.camera.near = 20;
       this.keyLight.shadow.camera.far = 1650;
-      this.keyLight.shadow.bias = -0.0008;
+      this.keyLight.shadow.bias = -0.0005;
+      this.keyLight.shadow.normalBias = 0.05;
     }
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
@@ -434,21 +440,33 @@ export class ThreeWorldController {
     // Şehir Parkı Green Lawn Patch
     const parkLawn = new THREE.Mesh(
       new THREE.PlaneGeometry(240, 260),
-      new THREE.MeshStandardMaterial({ color: 0x2b5a34, roughness: 0.92 })
+      new THREE.MeshStandardMaterial({
+        color: 0x2b5a34,
+        roughness: 0.92,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
     );
     parkLawn.rotation.x = -Math.PI * 0.5;
-    parkLawn.position.set(1485, 0.5, 1300);
+    parkLawn.position.set(1485, 0.85, 1300);
     this.cityGroup.add(parkLawn);
 
     // Redesigned San Andreas-Style International Airport Complex (Apron, Dual Runways, Taxiways, Edge Lights, Windsock)
     const apron = new THREE.Mesh(
       new THREE.PlaneGeometry(AIRPORT_APRON.w, AIRPORT_APRON.h),
-      new THREE.MeshStandardMaterial({ color: 0x202938, roughness: 0.86 })
+      new THREE.MeshStandardMaterial({
+        color: 0x202938,
+        roughness: 0.86,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
     );
     apron.rotation.x = -Math.PI * 0.5;
     apron.position.set(
       AIRPORT_APRON.x + AIRPORT_APRON.w * 0.5,
-      0.26,
+      0.38,
       AIRPORT_APRON.y + AIRPORT_APRON.h * 0.5
     );
     apron.receiveShadow = true;
@@ -457,12 +475,18 @@ export class ThreeWorldController {
     // East Widebody & Military Fighter Apron Pad
     const eastApron = new THREE.Mesh(
       new THREE.PlaneGeometry(AIRPORT_EAST_APRON.w, AIRPORT_EAST_APRON.h),
-      new THREE.MeshStandardMaterial({ color: 0x202938, roughness: 0.86 })
+      new THREE.MeshStandardMaterial({
+        color: 0x202938,
+        roughness: 0.86,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
     );
     eastApron.rotation.x = -Math.PI * 0.5;
     eastApron.position.set(
       AIRPORT_EAST_APRON.x + AIRPORT_EAST_APRON.w * 0.5,
-      0.25,
+      0.32,
       AIRPORT_EAST_APRON.y + AIRPORT_EAST_APRON.h * 0.5
     );
     this.cityGroup.add(eastApron);
@@ -471,10 +495,16 @@ export class ThreeWorldController {
     const mainRunwayTex = createRunwayTexture('18', '36');
     const runwayMain = new THREE.Mesh(
       new THREE.PlaneGeometry(AIRPORT_RUNWAY.w, AIRPORT_RUNWAY.h),
-      new THREE.MeshStandardMaterial({ map: mainRunwayTex, roughness: 0.76 })
+      new THREE.MeshStandardMaterial({
+        map: mainRunwayTex,
+        roughness: 0.76,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
     );
     runwayMain.rotation.x = -Math.PI * 0.5;
-    runwayMain.position.set(AIRPORT_RUNWAY.x, 0.42, AIRPORT_RUNWAY.y + AIRPORT_RUNWAY.h * 0.5);
+    runwayMain.position.set(AIRPORT_RUNWAY.x, 0.78, AIRPORT_RUNWAY.y + AIRPORT_RUNWAY.h * 0.5);
     runwayMain.receiveShadow = true;
     this.cityGroup.add(runwayMain);
 
@@ -482,24 +512,35 @@ export class ThreeWorldController {
     const crossRunwayTex = createRunwayTexture('09', '27');
     const runwayCross = new THREE.Mesh(
       new THREE.PlaneGeometry(AIRPORT_RUNWAY_CROSS.h, AIRPORT_RUNWAY_CROSS.w),
-      new THREE.MeshStandardMaterial({ map: crossRunwayTex, roughness: 0.76 })
+      new THREE.MeshStandardMaterial({
+        map: crossRunwayTex,
+        roughness: 0.76,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
     );
     runwayCross.rotation.x = -Math.PI * 0.5;
     runwayCross.rotation.z = Math.PI * 0.5;
     runwayCross.position.set(
       AIRPORT_RUNWAY_CROSS.x + AIRPORT_RUNWAY_CROSS.w * 0.5,
-      0.38,
+      0.62,
       AIRPORT_RUNWAY_CROSS.y + AIRPORT_RUNWAY_CROSS.h * 0.5
     );
     runwayCross.receiveShadow = true;
     this.cityGroup.add(runwayCross);
 
     // Yellow Taxiway Guide Lines connecting Apron & Hangars to Main Runway
-    const taxiLineMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    const taxiLineMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
     for (const ty of [520, 860, 1175, 1505, 1840]) {
       const tLine = new THREE.Mesh(new THREE.PlaneGeometry(280, 4.5), taxiLineMat);
       tLine.rotation.x = -Math.PI * 0.5;
-      tLine.position.set(2890, 0.48, ty);
+      tLine.position.set(2890, 0.96, ty);
       this.cityGroup.add(tLine);
     }
 
@@ -507,10 +548,16 @@ export class ThreeWorldController {
     for (const cy of [1220, 1715]) {
       const conn = new THREE.Mesh(
         new THREE.PlaneGeometry(210, 128),
-        new THREE.MeshStandardMaterial({ color: 0x151c27, roughness: 0.82 })
+        new THREE.MeshStandardMaterial({
+          color: 0x151c27,
+          roughness: 0.82,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        })
       );
       conn.rotation.x = -Math.PI * 0.5;
-      conn.position.set(2405, 0.34, cy);
+      conn.position.set(2405, 0.48, cy);
       this.cityGroup.add(conn);
     }
 
@@ -548,35 +595,52 @@ export class ThreeWorldController {
     this.windsockPivot.add(sockCone);
     this.cityGroup.add(wsPole, this.windsockPivot);
 
-    // City Roads & Sidewalks
-    const swMat = new THREE.MeshStandardMaterial({ color: 0x2a3342, roughness: 0.85 });
-    const roadMat = new THREE.MeshStandardMaterial({ color: 0x10141c, roughness: 0.72 });
+    // City Roads & Sidewalks (polygonOffset + stepped Y prevents z-fighting flicker)
+    const swMat = new THREE.MeshStandardMaterial({
+      color: 0x2a3342,
+      roughness: 0.85,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const roadMat = new THREE.MeshStandardMaterial({
+      color: 0x10141c,
+      roughness: 0.72,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
     const swW = ROAD_WIDTH + 42;
 
     for (const ly of ROAD_LINES_Y) {
       const sw = new THREE.Mesh(new THREE.PlaneGeometry(2340, swW), swMat);
       sw.rotation.x = -Math.PI * 0.5;
-      sw.position.set(1250, 0.3, ly);
+      sw.position.set(1250, 0.32, ly);
       const rd = new THREE.Mesh(new THREE.PlaneGeometry(2340, ROAD_WIDTH), roadMat);
       rd.rotation.x = -Math.PI * 0.5;
-      rd.position.set(1250, 0.45, ly);
+      rd.position.set(1250, 0.62, ly);
       rd.receiveShadow = true;
       this.cityGroup.add(sw, rd);
     }
     for (const lx of ROAD_LINES_X) {
       const sw = new THREE.Mesh(new THREE.PlaneGeometry(swW, 1980), swMat);
       sw.rotation.x = -Math.PI * 0.5;
-      sw.position.set(lx, 0.32, 1070);
+      sw.position.set(lx, 0.42, 1070);
       const rd = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH, 1980), roadMat);
       rd.rotation.x = -Math.PI * 0.5;
-      rd.position.set(lx, 0.48, 1070);
+      rd.position.set(lx, 0.76, 1070);
       rd.receiveShadow = true;
       this.cityGroup.add(sw, rd);
     }
 
     const dashGeo = new THREE.PlaneGeometry(24, 4);
     dashGeo.rotateX(-Math.PI * 0.5);
-    const dashMat = new THREE.MeshBasicMaterial({ color: 0xe5a93c });
+    const dashMat = new THREE.MeshBasicMaterial({
+      color: 0xe5a93c,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
     const dashTransforms: Array<[number, number, number]> = [];
     for (const ly of ROAD_LINES_Y) {
       for (let x = 160; x < 2360; x += 64) {
@@ -591,7 +655,7 @@ export class ThreeWorldController {
     const dashes = new THREE.InstancedMesh(dashGeo, dashMat, dashTransforms.length);
     const dummy = new THREE.Object3D();
     dashTransforms.forEach(([x, z, rot], idx) => {
-      dummy.position.set(x, 0.65, z);
+      dummy.position.set(x, 1.05, z);
       dummy.rotation.set(0, rot, 0);
       dummy.updateMatrix();
       dashes.setMatrixAt(idx, dummy.matrix);
@@ -690,34 +754,76 @@ export class ThreeWorldController {
         POWER_PLANT_BOUNDS.xMax - POWER_PLANT_BOUNDS.xMin,
         POWER_PLANT_BOUNDS.yMax - POWER_PLANT_BOUNDS.yMin
       ),
-      new THREE.MeshStandardMaterial({ color: 0x263142, roughness: 0.88 })
+      new THREE.MeshStandardMaterial({
+        color: 0x263142,
+        roughness: 0.88,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
     );
     ppPad.rotation.x = -Math.PI * 0.5;
-    ppPad.position.set(POWER_PLANT_BOUNDS.centerX, 0.35, POWER_PLANT_BOUNDS.centerY);
+    ppPad.position.set(POWER_PLANT_BOUNDS.centerX, 0.52, POWER_PLANT_BOUNDS.centerY);
     ppPad.receiveShadow = true;
     this.cityGroup.add(ppPad);
 
     // Yenişehir Port BelugaXL Oversized Cargo Drop Pad
     const belugaPad = new THREE.Mesh(
       new THREE.PlaneGeometry(175, 175),
-      new THREE.MeshStandardMaterial({ color: 0x0c4a6e, roughness: 0.78 })
+      new THREE.MeshStandardMaterial({
+        color: 0x0c4a6e,
+        roughness: 0.78,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
     );
     belugaPad.rotation.x = -Math.PI * 0.5;
-    belugaPad.position.set(5560, 0.36, 5140);
+    belugaPad.position.set(5560, 0.56, 5140);
     belugaPad.receiveShadow = true;
     const belugaRing = new THREE.Mesh(
       new THREE.RingGeometry(52, 62, 24),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
     );
     belugaRing.rotation.x = -Math.PI * 0.5;
-    belugaRing.position.set(5560, 0.5, 5140);
+    belugaRing.position.set(5560, 0.9, 5140);
     this.cityGroup.add(belugaPad, belugaRing);
 
     // Yenişehir Agricultural Fields (Golden Wheat & Green Crop Furrows)
-    const wheatMat = new THREE.MeshStandardMaterial({ color: 0xd4a017, roughness: 0.94 });
-    const wheatStripeMat = new THREE.MeshStandardMaterial({ color: 0xb4820f, roughness: 0.96 });
-    const cropMat = new THREE.MeshStandardMaterial({ color: 0x2e6f32, roughness: 0.92 });
-    const cropStripeMat = new THREE.MeshStandardMaterial({ color: 0x4b3b28, roughness: 0.97 });
+    const wheatMat = new THREE.MeshStandardMaterial({
+      color: 0xd4a017,
+      roughness: 0.94,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const wheatStripeMat = new THREE.MeshStandardMaterial({
+      color: 0xb4820f,
+      roughness: 0.96,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const cropMat = new THREE.MeshStandardMaterial({
+      color: 0x2e6f32,
+      roughness: 0.92,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const cropStripeMat = new THREE.MeshStandardMaterial({
+      color: 0x4b3b28,
+      roughness: 0.97,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
     for (const f of YENISEHIR_FIELDS) {
       const fcx = f.x + f.w * 0.5;
       const fcz = f.y + f.h * 0.5;
@@ -727,7 +833,7 @@ export class ThreeWorldController {
         f.crop === 'wheat' ? wheatMat : cropMat
       );
       base.rotation.x = -Math.PI * 0.5;
-      base.position.set(fcx, fh + 0.32, fcz);
+      base.position.set(fcx, fh + 0.5, fcz);
       base.receiveShadow = true;
       this.cityGroup.add(base);
       const stripeGeo = new THREE.PlaneGeometry(f.w - 24, 12);
@@ -735,7 +841,7 @@ export class ThreeWorldController {
       for (let sy = f.y + 32; sy < f.y + f.h - 20; sy += 44) {
         const stripe = new THREE.Mesh(stripeGeo, sMat);
         stripe.rotation.x = -Math.PI * 0.5;
-        stripe.position.set(fcx, fh + 0.44, sy);
+        stripe.position.set(fcx, fh + 0.85, sy);
         this.cityGroup.add(stripe);
       }
     }
@@ -746,10 +852,16 @@ export class ThreeWorldController {
 
     const outerLawn = new THREE.Mesh(
       new THREE.PlaneGeometry(220, 200),
-      new THREE.MeshStandardMaterial({ color: 0x255933, roughness: 0.92 })
+      new THREE.MeshStandardMaterial({
+        color: 0x255933,
+        roughness: 0.92,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
     );
     outerLawn.rotation.x = -Math.PI * 0.5;
-    outerLawn.position.y = 0.25;
+    outerLawn.position.y = 0.5;
     const stoneWall = new THREE.Mesh(
       new THREE.BoxGeometry(204, 12, 184),
       new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78 })
@@ -757,16 +869,28 @@ export class ThreeWorldController {
     stoneWall.position.y = -3.8;
     const innerGrass = new THREE.Mesh(
       new THREE.PlaneGeometry(184, 164),
-      new THREE.MeshStandardMaterial({ color: 0x2f6b3e, roughness: 0.9 })
+      new THREE.MeshStandardMaterial({
+        color: 0x2f6b3e,
+        roughness: 0.9,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
     );
     innerGrass.rotation.x = -Math.PI * 0.5;
     innerGrass.position.y = 2.4;
     const marblePath = new THREE.Mesh(
       new THREE.PlaneGeometry(26, 164),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 })
+      new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0,
+        roughness: 0.45,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      })
     );
     marblePath.rotation.x = -Math.PI * 0.5;
-    marblePath.position.y = 2.6;
+    marblePath.position.y = 2.85;
     sehGroup.add(outerLawn, stoneWall, innerGrass, marblePath);
 
     // Central White Marble Monument Obelisk & Flagpole
@@ -1132,24 +1256,22 @@ export class ThreeWorldController {
   }
 
   private buildMissionBeacon() {
+    // Low subtle ground target ring only (no tall sky beam or overhead arrow)
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(24, 34, 24),
-      new THREE.MeshBasicMaterial({ color: 0xfbbf24, side: THREE.DoubleSide })
-    );
-    ring.rotation.x = -Math.PI * 0.5;
-    ring.position.y = 1.2;
-
-    const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(7, 14, 150, 12, 1, true),
       new THREE.MeshBasicMaterial({
         color: 0xfbbf24,
-        transparent: true,
-        opacity: 0.25,
         side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.65,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       })
     );
-    beam.position.y = 75;
-    this.missionBeacon.add(ring, beam);
+    ring.rotation.x = -Math.PI * 0.5;
+    ring.position.y = 1.4;
+    this.missionBeacon.add(ring);
     this.missionBeacon.visible = false;
   }
 
@@ -1440,7 +1562,8 @@ export class ThreeWorldController {
       }
 
       // Update Vehicles & Aircraft
-      const seenVehIds = new Set<string>();
+      const seenVehIds = this._seenVehIds;
+      seenVehIds.clear();
       let playerIsAircraft = false;
       for (const v of state.vehicles) {
         seenVehIds.add(v.id);
@@ -1511,6 +1634,10 @@ export class ThreeWorldController {
         if (rig.beaconAmber) {
           const flash = Math.floor(state.timeSec * 5) % 2 === 0;
           rig.beaconAmber.color.setHex(flash ? 0xfbbf24 : 0x78350f);
+        }
+        if (rig.mixerDrum) {
+          const spinSpeed = Math.abs(v.speed) > 5 ? 4.8 : 2.0;
+          rig.mixerDrum.rotation.x += dt * spinSpeed;
         }
         if (rig.smokeCloud) {
           rig.smokeCloud.visible = v.health < 55;
@@ -1593,8 +1720,9 @@ export class ThreeWorldController {
         }
       }
 
-      // Update Street Pedestrians & Police NPCs
-      const seenPedIds = new Set<string>();
+      // Update Street Pedestrians & Police NPCs (skip limb animation math beyond 950 units)
+      const seenPedIds = this._seenPedIds;
+      seenPedIds.clear();
       for (const p of state.pedestrians) {
         seenPedIds.add(p.id);
         let rig = this.pedRigs.get(p.id);
@@ -1615,8 +1743,12 @@ export class ThreeWorldController {
           this.pedRigs.set(p.id, rig);
           this.dynamicGroup.add(rig.group);
         }
+        const dx = p.x - state.player.x;
+        const dy = p.y - state.player.y;
+        const distSq = dx * dx + dy * dy;
         const py = getTerrainHeight(p.x, p.y);
         rig.group.position.set(p.x, py, p.y);
+        if (distSq > 950 * 950 && !p.isPolice) continue;
         rig.group.rotation.y = -Math.atan2(p.vy, p.vx);
         const pSwing = Math.sin(p.walkPhase) * 0.48;
         rig.leftLeg.rotation.z = pSwing;
@@ -1634,7 +1766,8 @@ export class ThreeWorldController {
 
       // Update Fixed Town Workplace NPCs (Erdem, Lütfi, Battal, Ali Varış, Mustafa, Muammer, Polat, Orhan, Selim, Muhterem + Airport staff)
       if (state.workplaceNpcs) {
-        const seenWp = new Set<string>();
+        const seenWp = this._seenWpIds;
+        seenWp.clear();
         for (const wNpc of state.workplaceNpcs) {
           seenWp.add(wNpc.id);
           let entry = this.workplaceNpcRigs.get(wNpc.id);
@@ -1662,9 +1795,10 @@ export class ThreeWorldController {
         }
       }
 
-      // Update Farm Animals
+      // Update Farm Animals (skip distant leg animation beyond 1100 units)
       if (state.farmAnimals) {
-        const seenAnimals = new Set<string>();
+        const seenAnimals = this._seenAnimalIds;
+        seenAnimals.clear();
         for (const animal of state.farmAnimals) {
           seenAnimals.add(animal.id);
           let rig = this.animalRigs.get(animal.id);
@@ -1675,6 +1809,9 @@ export class ThreeWorldController {
           }
           const ay = getTerrainHeight(animal.x, animal.y);
           rig.group.position.set(animal.x, ay, animal.y);
+          const adx = animal.x - state.player.x;
+          const ady = animal.y - state.player.y;
+          if (adx * adx + ady * ady > 1100 * 1100) continue;
           rig.group.rotation.y = -animal.angle;
           const stride = Math.sin(animal.walkPhase) * 0.35;
           rig.legs.forEach((l, idx) => {
@@ -1690,7 +1827,8 @@ export class ThreeWorldController {
       }
 
       // Update Remote Multiplayer Players with Billboarded Overhead Nameplates
-      const seenRemoteIds = new Set<string>();
+      const seenRemoteIds = this._seenRemoteIds;
+      seenRemoteIds.clear();
       for (const m of state.remoteMembers) {
         seenRemoteIds.add(m.uid);
         let entry = this.remoteRigs.get(m.uid);
@@ -1826,7 +1964,7 @@ export class ThreeWorldController {
       const targetFov = state.player.inVehicle
         ? 56 + Math.min(14, Math.abs(state.player.speed) * 0.022)
         : 55;
-      if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+      if (Math.abs(this.camera.fov - targetFov) > 0.25) {
         this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
         this.camera.updateProjectionMatrix();
       }
@@ -1861,8 +1999,12 @@ export class ThreeWorldController {
       this.camera.position.lerp(_camTarget, damp);
       this.camera.lookAt(_lookTarget);
 
-      this.keyLight.position.set(state.player.x + 280, playerGroundY + 460, state.player.y + 240);
-      this.keyLight.target.position.set(state.player.x, playerGroundY, state.player.y);
+      // Snap directional shadow camera target to 8-unit increments to eliminate shadow shimmering
+      const snapX = Math.round(state.player.x / 8) * 8;
+      const snapZ = Math.round(state.player.y / 8) * 8;
+      const snapY = Math.round(playerGroundY / 4) * 4;
+      this.keyLight.position.set(snapX + 280, snapY + 460, snapZ + 240);
+      this.keyLight.target.position.set(snapX, snapY, snapZ);
     }
 
     this.renderer.render(this.scene, this.camera);
@@ -1874,7 +2016,7 @@ export class ThreeWorldController {
     const step = () => {
       if (this.disposed) return;
       const now = performance.now();
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      const dt = Math.min(0.035, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
       this.renderFrame(dt);

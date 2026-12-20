@@ -129,6 +129,8 @@ export interface PlayableHudSnapshot {
   weather: Exclude<WeatherMode, 'auto'>;
   selectedWeapon: WeaponId;
   weaponAmmo: number;
+  playerX?: number;
+  playerY?: number;
 }
 
 interface PlayableWorldProps {
@@ -1489,6 +1491,11 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         setBuildingModalId('cami');
         return;
       }
+      if (nearLocation.kind === 'concrete' || nearLocation.id === 'loc_concrete') {
+        soundEngine.playClick();
+        setBuildingModalId('beton_santrali');
+        return;
+      }
       if (nearLocation.kind === 'gas') {
         energyRef.current = Math.min(100, energyRef.current + 25);
         soundEngine.playCashReward();
@@ -1701,13 +1708,16 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     let rafId = 0;
     let lastTime = performance.now();
     let hudTick = 0;
+    let minimapTick = 0.1;
+    let lastHudKey = '';
+    const remoteListBuf: Array<any> = [];
     let lastSurface = 'asphalt';
     let lastBumpMs = 0;
     let fieldWorkAccum = 0;
 
     const loop = (now: number) => {
       rafId = requestAnimationFrame(loop);
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      const dt = Math.min(0.035, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
       const rt = runtimeRef.current;
@@ -1992,6 +2002,12 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             const healthFactor = veh.health < 45 ? 0.65 : 1.0;
             const isFarmHeavy =
               vehDef.bodyStyle === 'tractor' || vehDef.bodyStyle === 'harvester';
+            const isHeavyCommercial =
+              veh.type === 'beton_mikseri' ||
+              veh.type === 'damperli_kamyon' ||
+              veh.type === 'ekskavator' ||
+              veh.type === 'mercedes_travego' ||
+              veh.type === 'forklift';
             const isHarvester = vehDef.bodyStyle === 'harvester';
             const offRoadSurface = surface === 'dirt' || surface === 'grass';
             const farmSpeedBonus = isFarmHeavy && offRoadSurface ? 1.18 : 1.0;
@@ -2004,8 +2020,8 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
               healthFactor;
             const speedRatio = Math.min(1.0, Math.abs(fwdVel) / Math.max(120, maxSpd));
 
-            // Automatic 6-gear torque multiplier (high low-end diesel torque for tractors & harvesters)
-            const gearCurve = isFarmHeavy
+            // Automatic 6-gear torque multiplier (high low-end diesel torque for heavy rigs)
+            const gearCurve = isFarmHeavy || isHeavyCommercial
               ? 1.58 - 0.62 * Math.pow(speedRatio, 1.15)
               : 1.32 - 0.52 * Math.pow(speedRatio, 1.35);
             const isTwoWheeler =
@@ -2014,7 +2030,9 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
               ? 1.18
               : isFarmHeavy
                 ? 0.92
-                : Math.min(1.38, Math.max(0.58, 1380 / Math.max(240, vehDef.mass)));
+                : isHeavyCommercial
+                  ? 0.86
+                  : Math.min(1.38, Math.max(0.58, 1380 / Math.max(240, vehDef.mass)));
             const effGrip = Math.min(1.25, surfPhys.grip * farmGripBonus);
             const effAccel = vehDef.acceleration * engineMult * massFactor * gearCurve * effGrip;
 
@@ -2022,21 +2040,21 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             if (gas && !handbrake) {
               fwdVel = Math.min(maxSpd, fwdVel + effAccel * dt);
             } else if (handbrake) {
-              fwdVel *= Math.pow(surface === 'dirt' ? 0.42 : 0.36, dt);
+              fwdVel *= Math.pow(isHeavyCommercial ? 0.28 : surface === 'dirt' ? 0.42 : 0.36, dt);
             } else if (brake) {
               if (fwdVel > 14) {
-                fwdVel = Math.max(0, fwdVel - vehDef.braking * brakeMult * effGrip * dt);
+                fwdVel = Math.max(0, fwdVel - vehDef.braking * brakeMult * effGrip * (isHeavyCommercial ? 1.12 : 1) * dt);
               } else {
-                fwdVel = Math.max(isFarmHeavy ? -105 : -135, fwdVel - effAccel * 0.68 * dt);
+                fwdVel = Math.max(isFarmHeavy || isHeavyCommercial ? -105 : -135, fwdVel - effAccel * 0.68 * dt);
               }
             } else {
-              // Natural rolling resistance + light engine braking
-              fwdVel *= Math.pow(surfPhys.drag * (isFarmHeavy ? 0.78 : 0.88), dt);
-              if (Math.abs(fwdVel) < 2.8) fwdVel = 0;
+              // Natural rolling resistance + light engine braking (stronger anti-jitter stop threshold for heavy trucks)
+              fwdVel *= Math.pow(surfPhys.drag * (isFarmHeavy || isHeavyCommercial ? 0.74 : 0.88), dt);
+              if (Math.abs(fwdVel) < (isHeavyCommercial ? 4.5 : 2.8)) fwdVel = 0;
             }
 
-            // Uphill drag / downhill acceleration (heavy diesel tractors pull uphill effortlessly)
-            fwdVel -= slopeAlong * (isFarmHeavy ? 92 : 205) * dt;
+            // Uphill drag / downhill acceleration (heavy diesel trucks & tractors climb hills smoothly)
+            fwdVel -= slopeAlong * (isFarmHeavy || isHeavyCommercial ? 92 : 205) * dt;
 
             // Speed-sensitive steering (agile low-speed turning, composed stability at highway speeds)
             let steerVal = 0;
@@ -2106,9 +2124,9 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
               -0.085,
               Math.min(0.075, (accelDelta / 920) * vehDef.suspensionTravel * 0.085)
             );
-            veh.pitch += (targetPitch - veh.pitch) * Math.min(1, dt * (isFarmHeavy ? 5.2 : 8.5));
+            veh.pitch += (targetPitch - veh.pitch) * Math.min(1, dt * (isFarmHeavy || isHeavyCommercial ? 4.6 : 8.5));
 
-            // Lateral G-force body roll (deep lean for superbikes, heavier slower sway for farm rigs)
+            // Lateral G-force body roll (deep lean for superbikes, heavier slower sway for farm/commercial rigs)
             const slipIntensity = Math.min(1.4, Math.abs(latVel) / 145);
             if (isTwoWheeler) {
               const targetRoll = -steerVal * (0.48 + slipIntensity * 0.08) * Math.min(1, Math.abs(fwdVel) / 135);
@@ -2119,11 +2137,11 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
                   ? Math.sin(now * 0.0045) * 0.009
                   : 0;
               const targetRoll =
-                (steerVal * (isFarmHeavy ? 0.036 : 0.052) + (latVel / 420) * 0.055) *
+                (steerVal * (isFarmHeavy || isHeavyCommercial ? 0.032 : 0.052) + (latVel / 420) * 0.05) *
                   vehDef.suspensionTravel *
                   Math.min(1, Math.abs(fwdVel) / 140 + 0.15) +
                 furrowRock;
-              veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * (isFarmHeavy ? 4.8 : 7.5));
+              veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * (isFarmHeavy || isHeavyCommercial ? 4.2 : 7.5));
             }
 
             // Realistic Agricultural Plowing (dark furrows), Sowing (green/gold seed rows) & Harvesting (wheat chaff)
@@ -2247,6 +2265,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
                     : vehDef.bodyStyle === 'tractor' ||
                         veh.type === 'ekskavator' ||
                         veh.type === 'damperli_kamyon' ||
+                        veh.type === 'beton_mikseri' ||
                         veh.type === 'mercedes_travego' ||
                         veh.type === 'forklift'
                       ? 'tractor'
@@ -2265,6 +2284,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
                 veh.type === 'mf_6s' ||
                 veh.type === 'nh_t110' ||
                 veh.type === 'damperli_kamyon' ||
+                veh.type === 'beton_mikseri' ||
                 veh.type === 'mercedes_travego' ||
                 (isCarOrSuv && engineLvl >= 2),
             });
@@ -2816,6 +2836,12 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           ? curProfile.weatherMode
           : w.autoWeather;
 
+      // Reuse single remote player buffer across renderer & minimap to avoid per-frame GC spikes
+      remoteListBuf.length = 0;
+      for (const rm of w.remoteInterpolated.values()) {
+        remoteListBuf.push(rm);
+      }
+
       // Render Active Engine (2D Canvas OR 3D Three.js)
       if (curRenderMode === '2d') {
         const canvas = canvas2dRef.current;
@@ -2873,7 +2899,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
                 farmAnimals: w.farmAnimals,
                 tracers: w.tracers,
                 particles: w.particles,
-                remoteMembers: Array.from(w.remoteInterpolated.values()),
+                remoteMembers: remoteListBuf,
                 activeMissionStep: activeStep,
                 nearLocationId: foundLocation?.id ?? null,
                 nearDoorId: foundDoor?.interiorId ?? null,
@@ -2914,7 +2940,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           farmAnimals: w.farmAnimals,
           tracers: w.tracers,
           particles: w.particles,
-          remoteMembers: Array.from(w.remoteInterpolated.values()),
+          remoteMembers: remoteListBuf,
           activeMissionStep: activeStep,
           nearDoorId: foundDoor?.interiorId ?? null,
           activeInterior: w.activeInteriorId ? INTERIORS[w.activeInteriorId] : null,
@@ -2925,23 +2951,50 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         });
       }
 
-      // Render Mini-Map
-      renderMinimap(
-        minimapRef.current,
-        p.x,
-        p.y,
-        p.angle,
-        w.vehicles,
-        Array.from(w.remoteInterpolated.values()),
-        activeStep?.targetX ?? null,
-        activeStep?.targetY ?? null,
-        p.wantedLevel,
-        now / 1000
-      );
+      // Throttle Mini-Map redraws (~10 Hz) to eliminate 2D canvas frame-drop stuttering
+      minimapTick += dt;
+      if (minimapTick >= 0.095) {
+        minimapTick = 0;
+        let mapTargetX: number | null = activeStep?.targetX ?? null;
+        let mapTargetY: number | null = activeStep?.targetY ?? null;
+        if (mapTargetX === null || mapTargetY === null) {
+          const curVehForMap = p.vehicleId
+            ? w.vehicles.find((v) => v.id === p.vehicleId)
+            : null;
+          if (curVehForMap?.hasCargo) {
+            if (curVehForMap.cargoType === 'beluga_cargo') {
+              mapTargetX = 5560;
+              mapTargetY = 5140;
+            } else if (curVehForMap.cargoType === 'food_order') {
+              mapTargetX = 5200;
+              mapTargetY = 4860;
+            } else if (curVehForMap.cargoType === 'soil') {
+              mapTargetX = POWER_PLANT_BOUNDS.centerX;
+              mapTargetY = POWER_PLANT_BOUNDS.centerY;
+            }
+          } else if (curVehForMap?.type === 'beton_mikseri' || curVehForMap?.type === 'mercedes_travego') {
+            mapTargetX = 5200;
+            mapTargetY = 4860;
+          }
+        }
 
-      // Update React HUD every ~160ms
+        renderMinimap(
+          minimapRef.current,
+          p.x,
+          p.y,
+          p.angle,
+          w.vehicles,
+          remoteListBuf,
+          mapTargetX,
+          mapTargetY,
+          p.wantedLevel,
+          now / 1000
+        );
+      }
+
+      // Update React HUD every ~220ms (and skip redundant re-renders when state is unchanged)
       hudTick += dt;
-      if (hudTick >= 0.16) {
+      if (hudTick >= 0.22) {
         hudTick = 0;
         setNearVehicle(!p.inVehicle && !w.activeInteriorId ? closestVeh : null);
         setNearMissionStep(isNearStep);
@@ -3092,31 +3145,45 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         const bCount = Object.values(basketRef.current).reduce((s, q) => s + (q || 0), 0);
         const curWeapon = curProfile.selectedWeapon ?? 'yumruk';
 
-        rt.onHudUpdate({
-          speedKmh: Math.round(Math.abs(p.speed) * (activeVeh?.isAircraft ? 0.85 : 0.42)),
-          altitudeM: Math.round((activeVeh?.z || 0) * 1.8),
-          gearDown: activeVeh?.gearDown ?? true,
-          isAircraft: Boolean(activeVeh?.isAircraft),
-          inVehicle: p.inVehicle,
-          vehicleName: vehName,
-          vehiclePower: vehPower,
-          vehicleHealth: activeVeh ? activeVeh.health : 100,
-          activeMission: w.activeMission,
-          stepIndex: w.stepIndex,
-          missionTimeLeft: w.missionTimeLeft,
-          nearLocation: foundLocation,
-          activeInteriorName: w.activeInteriorId ? INTERIORS[w.activeInteriorId].name : null,
-          basketCount: bCount,
-          health: healthRef.current,
-          stamina: p.stamina,
-          energy: energyRef.current,
-          wantedLevel: p.wantedLevel,
-          districtName: distInfo,
-          timeOfDay: w.timeOfDay,
-          weather: resolvedWeather,
-          selectedWeapon: curWeapon,
-          weaponAmmo: ammoCacheRef.current[curWeapon] ?? 0,
-        });
+        const speedVal = Math.round(Math.abs(p.speed) * (activeVeh?.isAircraft ? 0.85 : 0.42));
+        const altVal = Math.round((activeVeh?.z || 0) * 1.8);
+        const vehHpVal = activeVeh ? activeVeh.health : 100;
+        const posBucketX = Math.round(p.x / 10) * 10;
+        const posBucketY = Math.round(p.y / 10) * 10;
+        const ammoVal = ammoCacheRef.current[curWeapon] ?? 0;
+        const timeSecBucket = Math.floor(w.missionTimeLeft);
+        const hudKey = `${speedVal}|${altVal}|${vehName}|${vehHpVal}|${w.activeMission?.id ?? ''}|${w.stepIndex}|${timeSecBucket}|${foundLocation?.id ?? ''}|${w.activeInteriorId ?? ''}|${bCount}|${Math.round(healthRef.current)}|${p.wantedLevel}|${distInfo}|${curWeapon}|${ammoVal}|${posBucketX}|${posBucketY}`;
+
+        if (hudKey !== lastHudKey) {
+          lastHudKey = hudKey;
+          rt.onHudUpdate({
+            speedKmh: speedVal,
+            altitudeM: altVal,
+            gearDown: activeVeh?.gearDown ?? true,
+            isAircraft: Boolean(activeVeh?.isAircraft),
+            inVehicle: p.inVehicle,
+            vehicleName: vehName,
+            vehiclePower: vehPower,
+            vehicleHealth: vehHpVal,
+            activeMission: w.activeMission,
+            stepIndex: w.stepIndex,
+            missionTimeLeft: w.missionTimeLeft,
+            nearLocation: foundLocation,
+            activeInteriorName: w.activeInteriorId ? INTERIORS[w.activeInteriorId].name : null,
+            basketCount: bCount,
+            health: healthRef.current,
+            stamina: p.stamina,
+            energy: energyRef.current,
+            wantedLevel: p.wantedLevel,
+            districtName: distInfo,
+            timeOfDay: w.timeOfDay,
+            weather: resolvedWeather,
+            selectedWeapon: curWeapon,
+            weaponAmmo: ammoVal,
+            playerX: Math.round(p.x),
+            playerY: Math.round(p.y),
+          });
+        }
 
         if (rt.roomId && now - w.lastSyncTime >= 250) {
           const moved = Math.hypot(p.x - w.lastSyncX, p.y - w.lastSyncY);
@@ -3287,7 +3354,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             type="button"
             onClick={() => setMinimapExpanded((prev) => !prev)}
             title="Haritayı Büyüt / Küçült"
-            className={`block rounded-xl overflow-hidden border border-white/15 bg-black/20 backdrop-blur-[2px] shadow-sm transition-all duration-150 ${
+            className={`block rounded-xl overflow-hidden border border-white/15 bg-black/25 shadow-sm transition-all duration-150 ${
               minimapExpanded
                 ? 'w-44 h-44 sm:w-56 sm:h-56'
                 : 'w-[82px] h-[82px] sm:w-[94px] sm:h-[94px]'
@@ -3295,7 +3362,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           >
             <canvas ref={minimapRef} width={220} height={220} className="w-full h-full opacity-80" />
           </button>
-          <div className="mt-1 flex items-center gap-1 text-[9px] font-semibold text-slate-200 bg-black/20 backdrop-blur-[2px] px-1.5 py-0.5 rounded-md border border-white/10 pointer-events-none max-w-[116px]">
+          <div className="mt-1 flex items-center gap-1 text-[9px] font-semibold text-slate-200 bg-black/25 px-1.5 py-0.5 rounded-md border border-white/10 pointer-events-none max-w-[116px]">
             <Compass className="w-2.5 h-2.5 text-[#E5A93C] shrink-0" />
             <span className="truncate">
               {(() => {
@@ -3784,6 +3851,8 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             onBuyAmmo?.(wid, cost, amount);
             showToast(`${getWeaponById(wid).name} için +${amount} mermi alındı!`);
           }}
+          playerRole={profile.selectedRole}
+          onSalaryReward={(amt, title, place) => onCashierSalary(amt, title, place)}
           onClose={() => setBuildingModalId(null)}
         />
       )}
@@ -3973,13 +4042,15 @@ function renderMinimap(
     ctx.fill();
   }
 
-  // Heavy Machinery (Traktörler, Biçerdöverler, Ekskavatör, Damperli Kamyon)
+  // Heavy Machinery & Commercial Transport (Traktörler, Biçerdöverler, Ekskavatör, Damperli Kamyon, Beton Mikseri, Otobüs)
   ctx.fillStyle = '#F59E0B';
   for (const v of vehicles) {
     if (
       v.type !== 'traktor' &&
       v.type !== 'ekskavator' &&
       v.type !== 'damperli_kamyon' &&
+      v.type !== 'beton_mikseri' &&
+      v.type !== 'mercedes_travego' &&
       v.type !== 'nh_60_66s' &&
       v.type !== 'mf_6s' &&
       v.type !== 'mf_5s' &&

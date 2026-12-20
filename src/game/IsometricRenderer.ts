@@ -421,17 +421,6 @@ export function renderIsometricWorld(
     ctx.restore();
   }
 
-  if (state.activeMissionStep) {
-    drawMissionCompass(
-      ctx,
-      state.player.x,
-      state.player.y,
-      state.activeMissionStep.targetX,
-      state.activeMissionStep.targetY,
-      state.timeSec
-    );
-  }
-
   ctx.restore();
 }
 
@@ -1199,6 +1188,7 @@ function drawIsoVehicle(
     v.type === 'yamaha_r7' ||
     v.type === 'yamaha_r6';
   const isDump = v.type === 'damperli_kamyon';
+  const isMixer = v.type === 'beton_mikseri';
   const isBus = v.type === 'mercedes_travego';
   const isTrailer = v.type === 'romork' || Boolean(v.isTrailer);
   const isExcavator = v.type === 'ekskavator';
@@ -1212,10 +1202,12 @@ function drawIsoVehicle(
     v.type === 'nh_t55';
   const length = isBus
     ? 76
-    : isHarvester
-      ? 44
-      : isDump
-        ? 52
+    : isMixer
+      ? 56
+      : isHarvester
+        ? 44
+        : isDump
+          ? 52
         : isTrailer
           ? 40
           : isExcavator
@@ -1231,23 +1223,25 @@ function drawIsoVehicle(
                     : 36;
   const width = isBus
     ? 24
-    : isHarvester
-      ? 26
-      : isDump
-        ? 23
-        : isTrailer
-          ? 21
-          : isExcavator
-            ? 22
-            : isTractor
-              ? 20
-              : v.type === 'van'
-                ? 21
-                : isTwoWheeler
-                  ? 8
-                  : v.type === 'forklift'
-                    ? 16
-                    : 18;
+    : isMixer
+      ? 23
+      : isHarvester
+        ? 26
+        : isDump
+          ? 23
+          : isTrailer
+            ? 21
+            : isExcavator
+              ? 22
+              : isTractor
+                ? 20
+                : v.type === 'van'
+                  ? 21
+                  : isTwoWheeler
+                    ? 8
+                    : v.type === 'forklift'
+                      ? 16
+                      : 18;
 
   ctx.save();
   ctx.translate(pos.ix, pos.iy - lift);
@@ -1283,7 +1277,24 @@ function drawIsoVehicle(
     ctx.fillRect(length * 0.42, -width * 0.44, 6, width * 0.88);
     ctx.fillStyle = '#334155';
     ctx.fillRect(8, -width * 0.24, 12, width * 0.48);
-    ctx.fillRect(-20, -width * 0.24, 14, width * 0.48);
+  } else if (isMixer) {
+    // Heavy cab + rotating concrete drum with spiral stripes + discharge chute
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(length * 0.28, -width * 0.42, 8, width * 0.84);
+    // Concrete Drum
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath();
+    ctx.ellipse(-length * 0.12, 0, length * 0.34, width * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Orange spiral strip
+    ctx.strokeStyle = '#EA580C';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(-length * 0.12, 0, width * 0.32, 0, Math.PI * 1.5);
+    ctx.stroke();
+    // Discharge chute
+    ctx.fillStyle = '#EA580C';
+    ctx.fillRect(-length * 0.52, -4, 9, 8);
   } else if (isDump) {
     // Steel dump bed + cab windshield + optional loaded brown soil mound
     ctx.fillStyle = '#334155';
@@ -1656,40 +1667,5 @@ function drawFloatingNameplate(
   ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
   ctx.fillStyle = accentHex;
   ctx.fillText(roleTitle, pos.ix, pos.iy - 25 - zLift);
-  ctx.restore();
-}
-
-function drawMissionCompass(
-  ctx: CanvasRenderingContext2D,
-  px: number,
-  py: number,
-  tx: number,
-  ty: number,
-  timeSec: number
-) {
-  const dx = tx - px;
-  const dy = ty - py;
-  const dist = Math.hypot(dx, dy);
-  if (dist < 110) return;
-
-  const elev = getTerrainHeight(px, py) * 0.65;
-  const pIso = worldToIso(px, py);
-  const tIso = worldToIso(tx, ty);
-  const angle = Math.atan2(tIso.iy - pIso.iy, tIso.ix - pIso.ix);
-  const radius = 58 + Math.sin(timeSec * 4) * 3;
-  const ax = pIso.ix + Math.cos(angle) * radius;
-  const ay = pIso.iy - elev + Math.sin(angle) * radius;
-
-  ctx.save();
-  ctx.translate(ax, ay);
-  ctx.rotate(angle);
-  ctx.fillStyle = '#E5A93C';
-  ctx.beginPath();
-  ctx.moveTo(10, 0);
-  ctx.lineTo(-6, -6);
-  ctx.lineTo(-3, 0);
-  ctx.lineTo(-6, 6);
-  ctx.closePath();
-  ctx.fill();
   ctx.restore();
 }

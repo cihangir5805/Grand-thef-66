@@ -1,13 +1,20 @@
 import { useState } from 'react';
 import {
   BedDouble,
+  BookOpen,
+  Building2,
   Car,
+  CheckCircle2,
   Crosshair,
+  Factory,
+  HardHat,
   HeartPulse,
+  Monitor,
   Paintbrush,
   Scissors,
   ShoppingBag,
   Sparkles,
+  Truck,
   UtensilsCrossed,
   Wrench,
   X,
@@ -22,6 +29,7 @@ import {
 import type {
   InteriorId,
   ProductId,
+  RoleId,
   VehicleCustomization,
   VehicleCustomizationMap,
   VehicleId,
@@ -52,6 +60,8 @@ interface BuildingActivityModalProps {
   onSelectWeapon?: (weaponId: WeaponId) => void;
   onPurchaseWeapon?: (weaponId: WeaponId, price: number) => void;
   onBuyAmmo?: (weaponId: WeaponId, cost: number, amount: number) => void;
+  playerRole?: RoleId;
+  onSalaryReward?: (salary: number, customer: string, store: string) => void;
   onClose: () => void;
 }
 
@@ -78,9 +88,99 @@ export function BuildingActivityModal({
   onSelectWeapon,
   onPurchaseWeapon,
   onBuyAmmo,
+  playerRole = 'polat',
+  onSalaryReward,
   onClose,
 }: BuildingActivityModalProps) {
   const [garageTab, setGarageTab] = useState<'repair' | 'customize' | 'fleet'>('repair');
+
+  // Concrete Plant PC & Apartment Construction States
+  const [concreteTab, setConcreteTab] = useState<'batch' | 'apartment' | 'fleet'>('batch');
+  const [selectedRecipe, setSelectedRecipe] = useState<'c25' | 'c30' | 'c35'>('c30');
+  const [isMixing, setIsMixing] = useState(false);
+  const [mixerLoaded, setMixerLoaded] = useState(false);
+  const [apartmentPhase, setApartmentPhase] = useState(1);
+  const [concreteNotice, setConcreteNotice] = useState<string | null>(null);
+
+  // Mosque 2-Prayer States (Öğle ve İkindi, 2'şer rekat)
+  const [prayerVakit, setPrayerVakit] = useState<'ogle' | 'ikindi' | null>(null);
+  const [prayerStep, setPrayerStep] = useState(0);
+  const [prayerDone, setPrayerDone] = useState(false);
+
+  const PRAYER_STEPS = [
+    {
+      rakat: 1,
+      title: '1. Rekat — Niyet & İftitah Tekbiri',
+      arabic: 'Allâhu Ekber',
+      desc: 'Eller kulak hizasına kaldırılır, kalben 2 rekat farz namaza niyet edilip iftitah tekbiri alınır.',
+      roleNote: playerRole === 'lutfi'
+        ? 'İmam Lütfi olarak cemaate yüksek sesle tekbir getiriyorsun: "Allâhu Ekber!"'
+        : 'İmam Lütfi tekbir getirir, cemaatle birlikte iftitah tekbiri alıp kıyama durursun.',
+    },
+    {
+      rakat: 1,
+      title: '1. Rekat — Kıyam, Fatiha & Zammı Sure',
+      arabic: 'Bismillâhirrahmânirrahîm. Elhamdü lillâhi rabbil\'âlemîn...',
+      desc: 'Kıyamda huşu ve sükunetle durulur, Fatiha ve ardından zammı sure okunur.',
+      roleNote: playerRole === 'lutfi'
+        ? 'İmam Lütfi olarak Fatiha ve zammı sureyi cehren (sesli) tilavet ediyorsun.'
+        : 'İmam Lütfi Fatiha ve sureyi okur, cemaat huşu ile dinler ve "Âmîn" der.',
+    },
+    {
+      rakat: 1,
+      title: '1. Rekat — Rükû & Kavme (Doğrulma)',
+      arabic: 'Subhâne Rabbiye\'l-Azîm (3x) — Semiallâhu limen hamideh',
+      desc: 'Rükûya eğilinir, 3 kez Azim olan Allah tesbih edilir ve doğrulunur.',
+      roleNote: playerRole === 'lutfi'
+        ? 'Rükûdan doğrulurken "Semiallâhu limen hamideh" dersin, cemaat "Rabbenâ leke\'l-hamd" der.'
+        : 'İmam Lütfi ile birlikte rükûya varırsın ve "Rabbenâ leke\'l-hamd" diyerek doğrulursun.',
+    },
+    {
+      rakat: 1,
+      title: '1. Rekat — İki Secde & 2. Rekata Doğrulma',
+      arabic: 'Subhâne Rabbiye\'l-A\'lâ (3x)',
+      desc: 'Alın secdeye konur, Yüceler Yücesi Allah tesbih edilir. İki secde tamamlanır.',
+      roleNote: playerRole === 'lutfi'
+        ? 'Tekbirle secdeye varırsın, cemaat secdeye iner ve ardından 2. rekata kalkılır.'
+        : 'İmam Lütfi\'ye uyarak iki secdeyi tamamlayıp 2. rekata kıyama doğrulursun.',
+    },
+    {
+      rakat: 2,
+      title: '2. Rekat — Kıyam & İhlas Suresi',
+      arabic: 'Kul hüvallâhü ehad. Allâhüssamed. Lem yelid ve lem yûled...',
+      desc: '2. rekatta kıyama durulur, Fatiha ve İhlas suresi okunur.',
+      roleNote: playerRole === 'lutfi'
+        ? 'İmam Lütfi olarak 2. rekat kıraatini tamamlarsın; camide huşu hakimdir.'
+        : 'İmam Lütfi\'nin tilavetiyle kalpler sükun bulur, huşuyla dinlenir.',
+    },
+    {
+      rakat: 2,
+      title: '2. Rekat — Rükû & Doğrulma',
+      arabic: 'Subhâne Rabbiye\'l-Azîm (3x) — Rabbenâ leke\'l-hamd',
+      desc: '2. rekat rükûsu eda edilir ve huşu içinde doğrulunur.',
+      roleNote: playerRole === 'lutfi'
+        ? 'Cemaatle birlikte rükûya varır ve secdelere geçmek üzere doğrulursun.'
+        : 'İmam Lütfi ile birlikte rükûdan doğrulursun.',
+    },
+    {
+      rakat: 2,
+      title: '2. Rekat — Secdeler & Ka\'de-i Âhire (Son Oturuş)',
+      arabic: 'Ettehiyyâtü lillâhi ve\'s-salavâtü ve\'t-tayyibât...',
+      desc: 'Diz çöküp Tahiyyat, Salli-Barik ve Rabbena duaları okunur.',
+      roleNote: playerRole === 'lutfi'
+        ? 'İmam Lütfi olarak cemaatle son oturuşta teşehhüt ve salavat dualarını okursun.'
+        : 'İmam Lütfi\'nin arkasında diz çöküp dualarını huşu ile okursun.',
+    },
+    {
+      rakat: 2,
+      title: '2. Rekat — Selam & Dua',
+      arabic: 'Es-selâmu aleykum ve rahmetullâh',
+      desc: 'Önce sağa, sonra sola selam verilerek iki rekatlık namaz ikmal edilir.',
+      roleNote: playerRole === 'lutfi'
+        ? 'Sağa ve sola selam vererek namazı tamamlarsın: "Es-selâmu aleykum ve rahmetullâh". Cemaat de selam verir.'
+        : 'İmam Lütfi selam verir, sen de sağa ve sola selam vererek namazı tamamlarsın.',
+    },
+  ];
 
   const renderContent = () => {
     if (interiorId === 'ev_1') {
@@ -136,28 +236,214 @@ export function BuildingActivityModal({
     }
 
     if (interiorId === 'cami') {
+      const isLutfi = playerRole === 'lutfi';
+      const curStep = PRAYER_STEPS[prayerStep];
+
       return (
         <div className="space-y-4">
           <div className="flex items-center gap-3 text-emerald-400">
-            <Sparkles className="h-7 w-7" />
+            <BookOpen className="h-7 w-7 shrink-0" />
             <div>
-              <h3 className="text-base font-bold text-white">Merkez Camii — İmam Lütfi</h3>
-              <p className="text-xs text-slate-400">
-                Merkez Camii avlusunda dinlen, kitaplıktan faydalan ve mahalle dayanışmasına katıl (+15 İtibar).
+              <h3 className="text-base font-bold text-white">Merkez Ulu Camii — İmam Lütfi</h3>
+              <p className="text-xs text-slate-300">
+                Günde iki vakit namaz (Öğle & İkindi) — İkişer rekat farz namazı cemaatle eda et.
               </p>
             </div>
           </div>
-          <button
-            onClick={() => {
-              soundEngine.playMissionSuccess();
-              onBarberService(0, 15);
-              onRestAtHome();
-              onClose();
-            }}
-            className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-bold text-white hover:bg-emerald-500"
-          >
-            Avluda Dinlen & Dayanışmaya Katıl (+15 İtibar)
-          </button>
+
+          {!prayerVakit && !prayerDone && (
+            <div className="space-y-2.5">
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-3 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-sm text-emerald-200">1. Vakit: Öğle Namazı</span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                    2 Rekat Farz
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300">
+                  {isLutfi
+                    ? 'İmam Lütfi olarak mihrapta saf tutan cemaatin önüne geç ve 2 rekatlık öğle farzını kıldır.'
+                    : 'İmam Lütfi mihrapta cemaatin önüne geçer. Tekbir getirip 2 rekatlık farz namaza dur.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrayerVakit('ogle');
+                    setPrayerStep(0);
+                    soundEngine.playCashReward();
+                  }}
+                  className="w-full mt-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 py-2 text-xs font-bold text-white flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {isLutfi ? 'Öğle Namazını Kıldır (2 Rekat)' : 'Öğle Namazına Dur (2 Rekat)'}
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-amber-500/30 bg-amber-950/25 p-3 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-sm text-amber-200">2. Vakit: İkindi Namazı</span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">
+                    2 Rekat Farz
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300">
+                  {isLutfi
+                    ? 'İkindi vakti camide toplanan mahalle cemaatine mihraptan 2 rekatlık farzı kıldır.'
+                    : 'İkindi ezanı sonrası İmam Lütfi\'nin arkasında saf tut ve 2 rekat namazı huşu ile kıl.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrayerVakit('ikindi');
+                    setPrayerStep(0);
+                    soundEngine.playCashReward();
+                  }}
+                  className="w-full mt-1 rounded-lg bg-amber-600 hover:bg-amber-500 py-2 text-xs font-bold text-white flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {isLutfi ? 'İkindi Namazını Kıldır (2 Rekat)' : 'İkindi Namazına Dur (2 Rekat)'}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playMissionSuccess();
+                  onBarberService(0, 15);
+                  onRestAtHome();
+                  onClose();
+                }}
+                className="w-full rounded-xl bg-slate-800 hover:bg-slate-700 py-2.5 text-xs font-semibold text-slate-300 transition-colors"
+              >
+                Avluda Dinlen & Kitaplıktan Faydalan (+15 İtibar)
+              </button>
+            </div>
+          )}
+
+          {prayerVakit && !prayerDone && (
+            <div className="space-y-3">
+              {/* Vakit & Progress Bar */}
+              <div className="flex items-center justify-between text-xs text-emerald-300 font-bold">
+                <span>
+                  {prayerVakit === 'ogle' ? 'Öğle Namazı' : 'İkindi Namazı'} · {curStep.rakat}. Rekat
+                </span>
+                <span className="font-mono-num text-[11px] text-slate-300">
+                  Adım {prayerStep + 1} / {PRAYER_STEPS.length}
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-500 transition-all duration-300"
+                  style={{ width: `${((prayerStep + 1) / PRAYER_STEPS.length) * 100}%` }}
+                />
+              </div>
+
+              {/* Rakat Prayer Step Card */}
+              <div className="rounded-2xl border border-emerald-500/35 bg-[#17202C] p-4 space-y-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                  {curStep.title}
+                </div>
+                <div className="text-sm font-semibold text-amber-200 font-mono italic">
+                  "{curStep.arabic}"
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {curStep.desc}
+                </p>
+                <div className="pt-1 text-[11px] text-emerald-300/90 font-medium border-t border-white/5">
+                  🕌 {curStep.roleNote}
+                </div>
+              </div>
+
+              {/* Step Navigation Buttons for Imam Lütfi & Cemaat */}
+              <div className="space-y-2">
+                <div className="grid grid-cols-4 gap-1">
+                  {[
+                    { label: 'Tekbir', idx: 0 },
+                    { label: 'Kıraat', idx: 1 },
+                    { label: 'Rükû', idx: 2 },
+                    { label: 'Secde', idx: 3 },
+                    { label: '2. Kıraat', idx: 4 },
+                    { label: '2. Rükû', idx: 5 },
+                    { label: 'Oturuş', idx: 6 },
+                    { label: 'Selam', idx: 7 },
+                  ].map((btn) => (
+                    <button
+                      key={btn.label}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        setPrayerStep(btn.idx);
+                      }}
+                      className={`rounded-lg py-1.5 text-[10px] font-bold border transition-all ${
+                        prayerStep === btn.idx
+                          ? 'bg-emerald-500 border-emerald-300 text-slate-950'
+                          : prayerStep > btn.idx
+                            ? 'bg-emerald-950/60 border-emerald-600/40 text-emerald-300'
+                            : 'bg-slate-900/70 border-slate-700 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
+
+                {prayerStep < PRAYER_STEPS.length - 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      setPrayerStep((s) => s + 1);
+                    }}
+                    className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 py-3 text-xs font-bold text-white flex items-center justify-center gap-1.5 shadow-md active:scale-98 transition-all"
+                  >
+                    <span>
+                      {isLutfi ? 'Tuşa Bas: Sonraki Rükne Geç' : 'Allâhu Ekber — Sonraki Rükne Geç'}
+                    </span>
+                    <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playMissionSuccess();
+                      setPrayerDone(true);
+                      onBarberService(0, 35);
+                      onRestAtHome();
+                    }}
+                    className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 py-3 text-xs font-bold text-slate-950 flex items-center justify-center gap-1.5 shadow-md active:scale-98 transition-all"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-950" />
+                    <span>Selam Ver & Namazı İkmal Et</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {prayerDone && (
+            <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/40 p-4 space-y-3 text-center">
+              <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
+              <div>
+                <h4 className="text-base font-bold text-white">
+                  Allah Kabul Etsin!
+                </h4>
+                <p className="text-xs text-emerald-200 mt-1">
+                  İmam Lütfi riyasetinde 2 rekatlık {prayerVakit === 'ogle' ? 'Öğle' : 'İkindi'} farz namazı huşu ile eda edildi.
+                </p>
+              </div>
+              <div className="py-2 px-3 rounded-xl bg-black/40 border border-white/10 text-xs text-amber-300 font-semibold space-y-0.5">
+                <div>❤️ Can ve Enerji %100 Yenilendi</div>
+                <div>⭐ +35 Mahalle Dayanışma & İtibar Puanı</div>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 py-2.5 text-xs font-bold text-white transition-colors"
+              >
+                Camiden Çık
+              </button>
+            </div>
+          )}
         </div>
       );
     }
@@ -765,6 +1051,299 @@ export function BuildingActivityModal({
               );
             })}
           </div>
+        </div>
+      );
+    }
+
+    if (interiorId === 'beton_santrali') {
+      const APARTMENT_STAGES = [
+        {
+          stage: 1,
+          name: '1. Aşama: Temel Kazısı & Radye Beton Dökümü',
+          desc: 'Ekskavatör ile açılan temel çukuruna C35 radye temel betonu dökülür, demir donatılar bağlanır.',
+          reward: 18500,
+          progress: 25,
+        },
+        {
+          stage: 2,
+          name: '2. Aşama: Zemin & 1. Kat Taşıyıcı Kolonlar',
+          desc: 'Hazır beton mikseri ile zemin kat dükkanları ve 1. kat dairelerinin taşıyıcı kolon/perde betonu basılır.',
+          reward: 22000,
+          progress: 50,
+        },
+        {
+          stage: 3,
+          name: '3. Aşama: 2. ve 3. Kat Tabliyeleri & Merdivenler',
+          desc: '3+1 lüks daire tabliyeleri döşenir, mikserin pompası ile kat betonu dökülüp mastarlanır.',
+          reward: 26500,
+          progress: 75,
+        },
+        {
+          stage: 4,
+          name: '4. Aşama: 4. Kat Dubleks & Çatı Terası',
+          desc: 'Apartmanın son kat betonu, çatı terası ve dış cephe sıva aşaması başarıyla tamamlanır.',
+          reward: 35000,
+          progress: 100,
+        },
+      ];
+
+      const curStage = APARTMENT_STAGES[Math.min(apartmentPhase - 1, 3)];
+
+      return (
+        <div className="space-y-4">
+          <div className="flex items-center gap-3 text-amber-400">
+            <Factory className="h-7 w-7 shrink-0" />
+            <div>
+              <h3 className="text-base font-bold text-white">Hazır Beton Santrali & Şantiye Konteyneri</h3>
+              <p className="text-xs text-slate-300">
+                Santral PC Terminali — Çimento siloları, mikser dolumu ve 4 katlı apartman inşaatı.
+              </p>
+            </div>
+          </div>
+
+          {/* Navigation Tabs */}
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900/90 p-1 border border-slate-700/60">
+            <button
+              type="button"
+              onClick={() => setConcreteTab('batch')}
+              className={`rounded-lg py-1.5 text-[11px] font-bold transition-all flex items-center justify-center gap-1 ${
+                concreteTab === 'batch'
+                  ? 'bg-amber-500 text-slate-950 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5" />
+              <span>PC Karışım</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setConcreteTab('apartment')}
+              className={`rounded-lg py-1.5 text-[11px] font-bold transition-all flex items-center justify-center gap-1 ${
+                concreteTab === 'apartment'
+                  ? 'bg-amber-500 text-slate-950 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5" />
+              <span>Apartman İnşaatı</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setConcreteTab('fleet')}
+              className={`rounded-lg py-1.5 text-[11px] font-bold transition-all flex items-center justify-center gap-1 ${
+                concreteTab === 'fleet'
+                  ? 'bg-amber-500 text-slate-950 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Truck className="w-3.5 h-3.5" />
+              <span>Şantiye Filosu</span>
+            </button>
+          </div>
+
+          {concreteNotice && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-xs font-semibold text-amber-200 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{concreteNotice}</span>
+            </div>
+          )}
+
+          {/* Tab 1: PC Silo Karışım & Mikser Dolumu */}
+          {concreteTab === 'batch' && (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-slate-700 bg-[#161D29] p-3 space-y-2.5">
+                <div className="text-xs font-bold text-amber-300 flex items-center justify-between">
+                  <span>Beton Reçetesi Seçimi (PC Konsolu)</span>
+                  <span className="text-[10px] text-slate-400">9 m³ Mikser Kapasitesi</span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: 'c25', label: 'C25 Konut', mix: '%30 Çim. / %45 Agr.', cost: 650 },
+                    { id: 'c30', label: 'C30 Apartman', mix: '%35 Çim. / %40 Agr.', cost: 1100 },
+                    { id: 'c35', label: 'C35 Radye', mix: '%40 Çim. / %35 Agr.', cost: 1650 },
+                  ].map((rec) => (
+                    <button
+                      key={rec.id}
+                      type="button"
+                      onClick={() => setSelectedRecipe(rec.id as 'c25' | 'c30' | 'c35')}
+                      className={`rounded-xl border p-2 text-left transition-all ${
+                        selectedRecipe === rec.id
+                          ? 'border-amber-400 bg-amber-500/15 text-white'
+                          : 'border-slate-700 bg-slate-900/60 text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      <div className="text-xs font-bold">{rec.label}</div>
+                      <div className="text-[10px] text-slate-400">{rec.mix}</div>
+                      <div className="text-[11px] font-mono-num font-bold text-amber-300 mt-1">
+                        {formatTurkishCash(rec.cost)}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center text-[10px] text-slate-300 pt-1 border-t border-white/5">
+                  <div className="rounded-lg bg-black/40 p-1.5">
+                    <div className="text-slate-400 font-medium">Çimento Silosu</div>
+                    <div className="font-mono-num font-bold text-emerald-400 mt-0.5">%94 Dolu</div>
+                  </div>
+                  <div className="rounded-lg bg-black/40 p-1.5">
+                    <div className="text-slate-400 font-medium">Agrega Bunkeri</div>
+                    <div className="font-mono-num font-bold text-emerald-400 mt-0.5">%88 Dolu</div>
+                  </div>
+                  <div className="rounded-lg bg-black/40 p-1.5">
+                    <div className="text-slate-400 font-medium">Su & Katkı Tankı</div>
+                    <div className="font-mono-num font-bold text-emerald-400 mt-0.5">%96 Dolu</div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isMixing}
+                  onClick={() => {
+                    setIsMixing(true);
+                    soundEngine.playCashReward();
+                    setTimeout(() => {
+                      setIsMixing(false);
+                      setMixerLoaded(true);
+                      setConcreteNotice('Taze harç hazır! Mercedes-Benz Arocs mikser kazanına 9 m³ beton yüklendi.');
+                      soundEngine.playMissionSuccess();
+                    }, 1800);
+                  }}
+                  className="w-full rounded-xl bg-amber-500 hover:bg-amber-400 py-3 text-xs font-bold text-slate-950 flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 transition-all"
+                >
+                  <Monitor className="w-4 h-4" />
+                  <span>
+                    {isMixing
+                      ? 'Silo Konveyörü Çalışıyor & Mikser Dolduruluyor...'
+                      : mixerLoaded
+                        ? 'Mikser Dolu (%100) — Tekrar Doldur'
+                        : 'PC ile Mikser Kazanını Doldur (9 m³)'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Tab 2: 4 Katlı Apartman İnşaatı */}
+          {concreteTab === 'apartment' && (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-amber-500/35 bg-[#161D29] p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold text-amber-300">Yenişehir 4 Katlı Apartman Projesi</div>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">
+                    Aşama {apartmentPhase} / 4
+                  </span>
+                </div>
+
+                {/* Progress bar */}
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[10px] text-slate-400">
+                    <span>İnşaat İlerlemesi</span>
+                    <span className="font-mono-num text-amber-300">%{curStage.progress}</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-amber-400 transition-all duration-300"
+                      style={{ width: `${curStage.progress}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Current Stage Card */}
+                <div className="rounded-xl bg-black/40 border border-white/5 p-3 space-y-1.5">
+                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <HardHat className="w-4 h-4 text-amber-400" />
+                    <span>{curStage.name}</span>
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    {curStage.desc}
+                  </p>
+                  <div className="text-[11px] font-bold text-emerald-300 pt-1">
+                    Hakediş Ödülü: +{formatTurkishCash(curStage.reward)} & +40 İtibar
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playMissionSuccess();
+                    onSalaryReward?.(curStage.reward, 'Şantiye Müteahhidi', 'Beton Santrali');
+                    onBarberService(0, 40);
+                    const nextPhase = apartmentPhase >= 4 ? 1 : apartmentPhase + 1;
+                    setApartmentPhase(nextPhase);
+                    setConcreteNotice(
+                      apartmentPhase >= 4
+                        ? 'Tebrikler! 4 Katlı Lüks Apartman İnşaatı başarıyla tamamlandı. +35.000 ₺ büyük prim ödendi!'
+                        : `${curStage.name} başarıyla tamamlandı! Kat yükseltildi.`
+                    );
+                  }}
+                  className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 py-3 text-xs font-bold text-white flex items-center justify-center gap-2 shadow-lg transition-all"
+                >
+                  <Building2 className="w-4 h-4" />
+                  <span>
+                    {apartmentPhase >= 4
+                      ? 'Çatıyı Tamamla & Apartmanı Teslim Et'
+                      : 'Şantiyeye Beton Dök & Katı İnşa Et'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Tab 3: Şantiye Araç Filosu */}
+          {concreteTab === 'fleet' && (
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-slate-300 mb-1">
+                Beton Santral Operatörü Makine Parkı (Sahaya Çıkart):
+              </div>
+              {[
+                {
+                  id: 'beton_mikseri' as VehicleId,
+                  name: 'Mercedes-Benz Arocs Hazır Beton Mikseri',
+                  desc: '4 dingilli ağır hizmet şantiyeler arası beton döküm aracı',
+                  badge: '9 m³ Dönen Kazan',
+                },
+                {
+                  id: 'ekskavator' as VehicleId,
+                  name: 'Paletli Ağır Ekskavatör (Kepçe)',
+                  desc: 'Hafriyat, temel kazısı ve toprak yükleme makinesi',
+                  badge: 'Hidrolik Kova',
+                },
+                {
+                  id: 'damperli_kamyon' as VehicleId,
+                  name: 'BMC / Mercedes Damperli Ağır Kamyon',
+                  desc: 'Agrega, çakıl, kum ve moloz hafriyat nakliyesi',
+                  badge: 'Ağır Damper',
+                },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playMissionSuccess();
+                    onSpawnGarageVehicle(m.id);
+                    onClose();
+                  }}
+                  className="w-full flex items-center justify-between rounded-xl border border-slate-700 bg-[#161D29] hover:border-amber-400 p-3 text-left transition-all"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <Truck className="w-3.5 h-3.5 text-amber-400" />
+                      <span>{m.name}</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">{m.desc}</div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">
+                      {m.badge}
+                    </span>
+                    <div className="text-[10px] text-amber-400 font-bold mt-1">Sahaya Sür →</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       );
     }

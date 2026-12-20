@@ -34,6 +34,7 @@ export interface VehicleRig {
   cargoMesh?: THREE.Object3D;
   armPivot?: THREE.Object3D;
   harvesterReel?: THREE.Object3D;
+  mixerDrum?: THREE.Object3D;
   modAeroGroup1?: THREE.Object3D;
   modAeroGroup2?: THREE.Object3D;
 }
@@ -1477,6 +1478,159 @@ export function createDetailedVehicleRig(
       isAircraft: false,
       wheels,
       tailLights,
+    };
+  }
+
+  // 2G. MERCEDES-BENZ AROCS 4-AXLE READY-MIX CONCRETE TRUCK (beton_mikseri)
+  if (type === 'beton_mikseri') {
+    const truckLen = 78;
+    const truckW = 23.5;
+    const cabLen = 22;
+    const darkChassisMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6, metalness: 0.4 });
+    const drumMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45, metalness: 0.25 });
+    const spiralMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.4, metalness: 0.3 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.85 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.1, metalness: 0.9 });
+    const beaconAmber = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+
+    // Heavy 4-Axle Ladder Frame Chassis
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(truckLen, 5.5, 14.5), darkChassisMat);
+    frame.position.set(-2, 7.8, 0);
+    frame.castShadow = true;
+    chassisGroup.add(frame);
+
+    // Front Mercedes Arocs Cab
+    const cabGroup = new THREE.Group();
+    cabGroup.position.set(truckLen * 0.5 - cabLen * 0.5 - 2, 8.5, 0);
+
+    const cabLower = new THREE.Mesh(new THREE.BoxGeometry(cabLen, 9, truckW), bodyMat);
+    cabLower.position.set(0, 4.5, 0);
+    cabLower.castShadow = true;
+
+    const cabUpper = new THREE.Mesh(new THREE.BoxGeometry(cabLen - 2, 11, truckW - 1), bodyMat);
+    cabUpper.position.set(-1, 14.5, 0);
+    cabUpper.castShadow = true;
+
+    // Windshield & Side Windows
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.5, 7.5, truckW - 3.2), glassMat);
+    windshield.position.set(cabLen * 0.5 - 1.8, 15.2, 0);
+
+    for (const sz of [-truckW * 0.5 + 0.3, truckW * 0.5 - 0.3]) {
+      const sideWin = new THREE.Mesh(new THREE.BoxGeometry(8.5, 5.2, 0.4), glassMat);
+      sideWin.position.set(-1.2, 15.2, sz);
+      cabGroup.add(sideWin);
+    }
+
+    // Heavy Grille, Bumper & Sun Visor
+    const frontGrille = new THREE.Mesh(new THREE.BoxGeometry(1.2, 7.2, 15), darkChassisMat);
+    frontGrille.position.set(cabLen * 0.5 + 0.1, 4.8, 0);
+    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(3.5, 4.2, truckW + 0.8), darkChassisMat);
+    frontBumper.position.set(cabLen * 0.5 + 0.5, 2.2, 0);
+    const sunVisor = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.4, truckW - 1.5), darkChassisMat);
+    sunVisor.position.set(cabLen * 0.5 - 0.8, 20.4, 0);
+
+    // Amber Rotating Beacon on Cab Roof
+    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.4, 2.0, 8), beaconAmber);
+    beacon.position.set(-1, 21.0, 0);
+
+    cabGroup.add(cabLower, cabUpper, windshield, frontGrille, frontBumper, sunVisor, beacon);
+    chassisGroup.add(cabGroup);
+
+    // Pressurized Water Tank behind Cab
+    const waterTank = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.2, 15, 12), chromeMat);
+    waterTank.rotation.x = Math.PI * 0.5;
+    waterTank.position.set(13.5, 17.5, 0);
+    waterTank.castShadow = true;
+    chassisGroup.add(waterTank);
+
+    // Mixer Drum Cradle & Frame
+    const cradle = new THREE.Mesh(new THREE.BoxGeometry(46, 4.5, 18), darkChassisMat);
+    cradle.position.set(-14, 10.5, 0);
+    chassisGroup.add(cradle);
+
+    // Rotating Concrete Drum Group (tilted up at rear by ~14 deg)
+    const drumPivot = new THREE.Group();
+    drumPivot.position.set(-14, 18.5, 0);
+    drumPivot.rotation.z = -0.24;
+
+    const drumCenter = new THREE.Mesh(new THREE.CylinderGeometry(9.6, 9.6, 20, 16), drumMat);
+    drumCenter.rotation.z = Math.PI * 0.5;
+    drumCenter.castShadow = true;
+
+    const drumFrontCone = new THREE.Mesh(new THREE.ConeGeometry(9.6, 14, 16), drumMat);
+    drumFrontCone.rotation.z = -Math.PI * 0.5;
+    drumFrontCone.position.set(17, 0, 0);
+    drumFrontCone.castShadow = true;
+
+    const drumRearCone = new THREE.Mesh(new THREE.ConeGeometry(9.6, 15, 16), drumMat);
+    drumRearCone.rotation.z = Math.PI * 0.5;
+    drumRearCone.position.set(-17.5, 0, 0);
+    drumRearCone.castShadow = true;
+
+    // Orange Spiral Mixing Stripes
+    for (let i = 0; i < 3; i++) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(9.65 - i * 1.5, 0.45, 6, 16), spiralMat);
+      ring.rotation.y = Math.PI * 0.5 + i * 0.8;
+      ring.position.x = -8 + i * 8;
+      drumPivot.add(ring);
+    }
+
+    drumPivot.add(drumCenter, drumFrontCone, drumRearCone);
+    chassisGroup.add(drumPivot);
+
+    // Rear Concrete Feed Hopper & Swiveling Discharge Chute
+    const feedHopper = new THREE.Mesh(new THREE.BoxGeometry(6.5, 8.5, 8.5), darkChassisMat);
+    feedHopper.position.set(-35.5, 22.0, 0);
+
+    const dischargeChute = new THREE.Mesh(new THREE.BoxGeometry(13.5, 2.2, 4.5), spiralMat);
+    dischargeChute.rotation.z = 0.42;
+    dischargeChute.position.set(-39.5, 14.5, -2.5);
+
+    const ladder = new THREE.Mesh(new THREE.BoxGeometry(1.2, 14, 3.2), chromeMat);
+    ladder.position.set(-32.0, 15.5, truckW * 0.5 - 1.2);
+
+    chassisGroup.add(feedHopper, dischargeChute, ladder);
+
+    // 4 Heavy Axles (8 large industrial wheels)
+    const wheels: THREE.Mesh[] = [];
+    const wGeo = new THREE.CylinderGeometry(4.6, 4.6, 3.2, 14);
+    wGeo.rotateX(Math.PI * 0.5);
+    const hubGeo = new THREE.CylinderGeometry(2.4, 2.4, 3.4, 8);
+    hubGeo.rotateX(Math.PI * 0.5);
+
+    for (const [wx, wz] of [
+      [26, truckW * 0.5 - 0.2],
+      [26, -truckW * 0.5 + 0.2],
+      [14, truckW * 0.5 - 0.2],
+      [14, -truckW * 0.5 + 0.2],
+      [-16, truckW * 0.5 - 0.2],
+      [-16, -truckW * 0.5 + 0.2],
+      [-28, truckW * 0.5 - 0.2],
+      [-28, -truckW * 0.5 + 0.2],
+    ]) {
+      const w = new THREE.Mesh(wGeo, tireMat);
+      w.position.set(wx, 4.6, wz);
+      w.add(new THREE.Mesh(hubGeo, darkChassisMat));
+      w.castShadow = true;
+      group.add(w);
+      wheels.push(w);
+    }
+
+    const mixerTailMat = new THREE.MeshBasicMaterial({ color: 0x991b1b });
+    for (const bz of [-truckW * 0.36, truckW * 0.36]) {
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.2, 3.8), mixerTailMat);
+      tl.position.set(-37.0, 9.5, bz);
+      chassisGroup.add(tl);
+    }
+
+    return {
+      group,
+      chassisGroup,
+      isAircraft: false,
+      wheels,
+      tailLights: mixerTailMat,
+      beaconAmber,
+      mixerDrum: drumPivot,
     };
   }
 

@@ -7,12 +7,9 @@ import {
   Play,
   RotateCcw,
   Settings,
-  Trophy,
   UserCheck,
-  Users,
   WifiOff,
   X,
-  Zap,
 } from 'lucide-react';
 import {
   ASSET_URLS,
@@ -78,9 +75,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('menu')}
-            className="font-display text-lg sm:text-2xl font-extrabold tracking-wide text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 whitespace-nowrap shrink-0 flex items-center gap-2"
+            className="font-display text-lg sm:text-xl font-extrabold tracking-wide text-emerald-400 whitespace-nowrap shrink-0 flex items-center gap-2"
           >
-            <Zap className="w-5 h-5 text-emerald-400" />
+            <img
+              src={ASSET_URLS.gameIcon}
+              alt="GRAND THEFT 66"
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 rounded-lg object-cover border border-emerald-500/60"
+            />
             <span>{GAME_TITLE}</span>
           </button>
 
@@ -180,28 +182,17 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <div className="absolute inset-0 bg-gradient-to-t from-[#090D16] via-[#090D16]/80 to-transparent" />
 
             <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-6">
-              <div className="space-y-3 max-w-xl">
-                <div className="flex items-center gap-3">
-                  <img
-                    src={ASSET_URLS.gameIcon}
-                    alt="GRAND THEFT 66 ikon"
-                    referrerPolicy="no-referrer"
-                    className="w-14 h-14 rounded-2xl object-cover border-2 border-emerald-500 shadow-lg shadow-emerald-500/30"
-                  />
-                  <div className="text-xs text-emerald-300 flex items-center gap-2 font-mono">
-                    <span className="font-bold text-emerald-400">{rankTitle}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {roleDef.characterName} ({roleDef.profession})
-                    </span>
-                  </div>
+              <div className="space-y-2.5 max-w-lg">
+                <div className="flex items-center gap-2.5 text-xs text-emerald-300 font-mono">
+                  <span className="font-bold text-emerald-400">{rankTitle}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {roleDef.characterName} ({roleDef.profession})
+                  </span>
                 </div>
-                <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-wide text-white text-balance leading-[1.05]">
-                  Türk Kasabasında Neon Açık Dünya Özgürlüğü
+                <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-wide text-white leading-[1.05]">
+                  {GAME_TITLE}
                 </h1>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  10 özgün karakter, Erdem Oto Servis modifiyesi, A101 & BİM süpermarketleri, 15 uçaklık havalimanı ve 10 kişilik şifreli online odalar.
-                </p>
               </div>
 
               <div className="flex flex-col gap-2.5 shrink-0 w-full sm:w-auto min-w-[245px]">
@@ -332,51 +323,6 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               )}
             </div>
           </div>
-        </section>
-
-        {/* Secondary Feature Row */}
-        <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <button
-            type="button"
-            onClick={() => onNavigate('rooms')}
-            className="text-left p-5 rounded-2xl bg-[#111827] hover:bg-[#1F2937] border border-emerald-500/20 transition-colors space-y-2 group"
-          >
-            <Users className="w-6 h-6 text-emerald-400 group-hover:scale-110 transition-transform" />
-            <h3 className="font-display text-xl font-bold text-white">
-              ONLINE Özel Odalar (Kodlu)
-            </h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              6 haneli oda kodu ile arkadaşlarınla buluş. 10 kişilik odalarda özel roller ve serbest şehir turu.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('profile')}
-            className="text-left p-5 rounded-2xl bg-[#111827] hover:bg-[#1F2937] border border-emerald-500/20 transition-colors space-y-2 group"
-          >
-            <Trophy className="w-6 h-6 text-emerald-400 group-hover:scale-110 transition-transform" />
-            <h3 className="font-display text-xl font-bold text-white">
-              Garaj ve Sıralama
-            </h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Tofaş Şahin, Hyundai ix35, Motosiklet, Forklift ve 15 uçaklık filo ile kasabayı keşfet.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('settings')}
-            className="text-left p-5 rounded-2xl bg-[#111827] hover:bg-[#1F2937] border border-emerald-500/20 transition-colors space-y-2 group"
-          >
-            <Settings className="w-6 h-6 text-emerald-400 group-hover:scale-110 transition-transform" />
-            <h3 className="font-display text-xl font-bold text-white">
-              Ayarlar ve Kontroller
-            </h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              3D ve 2D grafik modları, dokunmatik kamera hassasiyeti ve sese dayalı efekt ayarları.
-            </p>
-          </button>
         </section>
       </main>
 

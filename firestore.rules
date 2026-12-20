@@ -42,7 +42,8 @@ service cloud.firestore {
         'motor', 'bisiklet', 'forklift',
         'havalimani_araci', 'sedan', 'coupe', 'van', 'sport',
         'traktor', 'ekskavator', 'damperli_kamyon',
-        'nh_60_66s', 'mf_6s', 'mf_5s', 'nh_t110', 'nh_t55', 'nh_590', 'nh_5080'
+        'nh_60_66s', 'mf_6s', 'mf_5s', 'nh_t110', 'nh_t55', 'nh_590', 'nh_5080',
+        'mercedes_travego', 'beton_mikseri'
       ];
     }
 
@@ -54,12 +55,13 @@ service cloud.firestore {
         'havalimani_araci', 'sedan', 'coupe', 'van', 'sport',
         'traktor', 'ekskavator', 'damperli_kamyon',
         'nh_60_66s', 'mf_6s', 'mf_5s', 'nh_t110', 'nh_t55', 'nh_590', 'nh_5080',
+        'mercedes_travego', 'beton_mikseri',
         'police',
         'plane_prop', 'plane_jet', 'plane_crop', 'plane_stunt', 'plane_cargo',
         'plane_airliner', 'plane_fighter', 'plane_seaplane', 'plane_twin', 'plane_glider',
         'plane_bush', 'plane_vintage', 'plane_rescue', 'plane_fire', 'plane_vip',
         'plane_b787', 'plane_b737_max', 'plane_a380', 'plane_a320', 'plane_a320neo',
-        'plane_f35', 'plane_kaan', 'plane_hurkus', 'plane_f16'
+        'plane_f35', 'plane_kaan', 'plane_hurkus', 'plane_f16', 'plane_beluga'
       ];
     }
 
@@ -113,7 +115,7 @@ service cloud.firestore {
         && data.selectedRole is string && data.selectedRole.size() <= 32 && isValidRole(data.selectedRole)
         && data.selectedVehicle is string && data.selectedVehicle.size() <= 32 && isValidVehicle(data.selectedVehicle)
         && data.unlockedVehicles is list
-        && data.unlockedVehicles.size() >= 1 && data.unlockedVehicles.size() <= 26
+        && data.unlockedVehicles.size() >= 1 && data.unlockedVehicles.size() <= 32
         && data.unlockedVehicles[0] is string
         && data.unlockedVehicles.hasOnly([
           'tofas', 'bmw_m3', 'ix35', 'peugeot_307', 'megane_4',
@@ -121,18 +123,20 @@ service cloud.firestore {
           'motor', 'bisiklet', 'forklift',
           'havalimani_araci', 'sedan', 'coupe', 'van', 'sport',
           'traktor', 'ekskavator', 'damperli_kamyon',
-          'nh_60_66s', 'mf_6s', 'mf_5s', 'nh_t110', 'nh_t55', 'nh_590', 'nh_5080'
+          'nh_60_66s', 'mf_6s', 'mf_5s', 'nh_t110', 'nh_t55', 'nh_590', 'nh_5080',
+          'mercedes_travego', 'beton_mikseri'
         ])
         && (!('rentedVehicles' in data) || (
           data.rentedVehicles is list
-          && data.rentedVehicles.size() <= 26
+          && data.rentedVehicles.size() <= 32
           && data.rentedVehicles.hasOnly([
             'tofas', 'bmw_m3', 'ix35', 'peugeot_307', 'megane_4',
             'bmw_s1000rr', 'yamaha_r7', 'yamaha_r6',
             'motor', 'bisiklet', 'forklift',
             'havalimani_araci', 'sedan', 'coupe', 'van', 'sport',
             'traktor', 'ekskavator', 'damperli_kamyon',
-            'nh_60_66s', 'mf_6s', 'mf_5s', 'nh_t110', 'nh_t55', 'nh_590', 'nh_5080'
+            'nh_60_66s', 'mf_6s', 'mf_5s', 'nh_t110', 'nh_t55', 'nh_590', 'nh_5080',
+            'mercedes_travego', 'beton_mikseri'
           ])
         ))
         && (!('selectedWeapon' in data) || (data.selectedWeapon is string && data.selectedWeapon.size() <= 24 && isValidWeapon(data.selectedWeapon)))

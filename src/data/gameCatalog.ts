@@ -984,6 +984,25 @@ export const VEHICLES: VehicleDefinition[] = [
     horsePower: 456,
     description: 'Geniş panoramik camları, üç dingilli ağır şasesi, tavan klimaları ve krom ön panjuruyla efsanevi Mercedes-Benz Travego 16 şehirlerarası otobüsü.',
   },
+  {
+    id: 'beton_mikseri',
+    name: 'Mercedes-Benz Arocs Hazır Beton Mikseri',
+    category: 'Ağır Şantiye Aracı · 9 m³ Dönen Kazan',
+    vehicleClass: 'heavy',
+    showroomVisible: true,
+    price: 42000,
+    maxSpeed: 285,
+    acceleration: 190,
+    braking: 420,
+    handling: 2.2,
+    mass: 26000,
+    grip: 1.12,
+    suspensionTravel: 1.1,
+    colorPrimary: '#EA580C',
+    colorSecondary: '#1E293B',
+    horsePower: 428,
+    description: '4 dingilli ağır hizmet hazır beton mikseri. Dönen kazanı ve yönlendirilebilir arka döküm oluğuyla apartman şantiyelerine taze beton taşır ve temele döker.',
+  },
 ];
 
 export const AIRCRAFT: AircraftDefinition[] = [

@@ -39,7 +39,8 @@ export type VehicleId =
   | 'nh_590'
   | 'nh_5080'
   | 'romork'
-  | 'mercedes_travego';
+  | 'mercedes_travego'
+  | 'beton_mikseri';
 
 export type VehicleClass =
   | 'car'
@@ -145,7 +146,8 @@ export type InteriorId =
   | 'oto_galeri'
   | 'cami'
   | 'saglik_ocagi'
-  | 'silahci';
+  | 'silahci'
+  | 'beton_santrali';
 
 export type GameScreen =
   | 'loading'
