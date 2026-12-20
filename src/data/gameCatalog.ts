@@ -15,7 +15,7 @@ import type {
 export const GAME_TITLE = 'GRAND THEFT 66';
 
 export const ASSET_URLS = {
-  gameIcon: '/file_00000000a3e881f4a3937251a028d6d0_70c24028.png',
+  gameIcon: '/assets/aistudio/grand-thef-66-icon_b9648a4b.png',
   heroSkyline: '/src/assets/images/menu_hero_skyline_1797672391125.jpg',
   avatarPatron: '/src/assets/images/avatar_patron_1797672391581.jpg',
   avatarSurucu: '/src/assets/images/avatar_surucu_1797672391729.jpg',
@@ -1735,6 +1735,14 @@ export const ROLE_MISSIONS: RoleMission[] = [
         actionLabel: 'Aracı Teslim Et',
         durationMs: 800,
       },
+      {
+        label: 'Yenişehir Sanayi bakım noktasına son raporu bırak',
+        targetX: 5480,
+        targetY: 4620,
+        locationName: 'Yenişehir Sanayi',
+        actionLabel: 'Raporu Ver',
+        durationMs: 750,
+      },
     ],
   },
   {
@@ -1742,11 +1750,11 @@ export const ROLE_MISSIONS: RoleMission[] = [
     role: 'lutfi',
     title: 'Mahalle Dayanışma & Avlu Düzeni',
     difficulty: 'Kolay',
-    timeLimitSec: 180,
+    timeLimitSec: 205,
     briefing:
-      'Merkez Camii avlusunu düzenle, A101den mahalle yardım kolilerini al ve ihtiyaç sahibi aile konutuna ulaştır.',
-    cashReward: 4100,
-    respectReward: 150,
+      'Merkez Camii avlusunu düzenle, A101den yardım kolilerini al, konutlara ulaştır ve Şehitlikte dua et.',
+    cashReward: 4650,
+    respectReward: 175,
     steps: [
       {
         label: 'Merkez Camii avlu ve şadırvan düzenini kontrol et',
@@ -1774,18 +1782,26 @@ export const ROLE_MISSIONS: RoleMission[] = [
         actionLabel: 'Teslimatı Tamamla',
         durationMs: 800,
       },
+      {
+        label: 'Kasaba Şehitliğinde dua ve çevre kontrolü yap',
+        targetX: 1320,
+        targetY: 2760,
+        locationName: 'Kasaba Şehitliği',
+        actionLabel: 'Ziyareti Tamamla',
+        durationMs: 850,
+      },
     ],
   },
   {
     id: 'm_battal_hasat',
     role: 'battal',
-    title: 'Kır Tarlası Hasadı ve Pazar Sevkiyatı',
+    title: 'Adım Adım Tarım: Sürme, Ekim ve Hasat Sevkiyatı',
     difficulty: 'Orta',
-    timeLimitSec: 210,
+    timeLimitSec: 270,
     briefing:
-      'Çiftlikte olgunlaşan ürünleri topla, kasalara yerleştir ve Pazaryeri ile BİM şubesine ulaştır.',
-    cashReward: 4700,
-    respectReward: 120,
+      'Çiftlik tarlasında hazırlığı yap, Yenişehir tarım parsellerinde sürme-ekim-hasat turunu tamamla ve mahsulü Pazara ulaştır.',
+    cashReward: 5600,
+    respectReward: 165,
     steps: [
       {
         label: 'Çiftlik tarlasında olgun mahsulleri hasat et',
@@ -1796,6 +1812,14 @@ export const ROLE_MISSIONS: RoleMission[] = [
         durationMs: 1100,
         workType: 'farm_harvest',
         workTitle: 'Battal Çiftliği — Tarla Hasadı',
+      },
+      {
+        label: 'Yenişehir Tarım Tarlasında traktör ile sürüm/ekim kontrolü yap',
+        targetX: 5350,
+        targetY: 3340,
+        locationName: 'Yenişehir Tarım Tarlaları',
+        actionLabel: 'Tarlayı Kontrol Et',
+        durationMs: 1000,
       },
       {
         label: 'Taze sebze ve tahıl kasalarını Pazara indir',
@@ -1820,11 +1844,11 @@ export const ROLE_MISSIONS: RoleMission[] = [
     role: 'alivaris',
     title: 'Ahır Bakımı ve Süt Soğuk Zincir Turu',
     difficulty: 'Orta',
-    timeLimitSec: 215,
+    timeLimitSec: 230,
     briefing:
-      'Çiftlikten yem yükle, Hayvan Çiftliğinde inek ve koyunları besleyip sağım yap, ardından sütü A101e getir.',
-    cashReward: 4850,
-    respectReward: 125,
+      'Çiftlikten yem yükle, Hayvan Çiftliğinde bakım ve sağım yap, sütü A101e getir ve Pazar tezgahına peynir bırak.',
+    cashReward: 5250,
+    respectReward: 140,
     steps: [
       {
         label: 'Çiftlik ambarından yem çuvallarını yükle',
@@ -1852,19 +1876,35 @@ export const ROLE_MISSIONS: RoleMission[] = [
         actionLabel: 'Sütleri Teslim Et',
         durationMs: 850,
       },
+      {
+        label: 'Köy peyniri ve yumurtayı Pazara teslim et',
+        targetX: 520,
+        targetY: 1415,
+        locationName: 'Pazar',
+        actionLabel: 'Pazara Bırak',
+        durationMs: 800,
+      },
     ],
   },
   {
     id: 'm_mustafa_beton',
     role: 'mustafa',
-    title: 'Beton Santrali Harç Hazırlama ve Döküm',
+    title: 'Toprak Ocağı, Beton Santrali & Şantiye Dökümü',
     difficulty: 'Zor',
-    timeLimitSec: 225,
+    timeLimitSec: 265,
     briefing:
-      'Beton Santralinde çimento-su oranını ayarla, kırsal dağ yolunu tırmanıp yeni yapı alanına döküm yap.',
-    cashReward: 5500,
-    respectReward: 135,
+      'Toprak Ocağından agrega al, Beton Santralinde harç oranını ayarla, kırsal şantiyeye döküm yap ve Belediyeye tutanak ver.',
+    cashReward: 6400,
+    respectReward: 165,
     steps: [
+      {
+        label: 'Toprak ve Agrega Ocağından kum/çakıl yükle',
+        targetX: 4620,
+        targetY: 2260,
+        locationName: 'Toprak ve Agrega Ocağı',
+        actionLabel: 'Agrega Yükle',
+        durationMs: 900,
+      },
       {
         label: 'Beton Santrali silolarında harç oranını ayarla',
         targetX: 2920,
@@ -1898,11 +1938,11 @@ export const ROLE_MISSIONS: RoleMission[] = [
     role: 'muammer',
     title: 'Pazar Tavukçu Tezgahı ve Mahalle Siparişi',
     difficulty: 'Kolay',
-    timeLimitSec: 175,
+    timeLimitSec: 195,
     briefing:
-      'Hayvan Çiftliğinden taze ürünleri al, Pazardaki dükkanında siparişleri paketle ve Tez Ocakbaşına ulaştır.',
-    cashReward: 4400,
-    respectReward: 120,
+      'Hayvan Çiftliğinden taze ürünleri al, Pazardaki dükkanında siparişleri paketle ve Tez Ocakbaşı ile BİM şubesine ulaştır.',
+    cashReward: 4850,
+    respectReward: 135,
     steps: [
       {
         label: 'Hayvan Çiftliğinden taze kümes sevkiyatını al',
@@ -1930,6 +1970,14 @@ export const ROLE_MISSIONS: RoleMission[] = [
         actionLabel: 'Teslim Et',
         durationMs: 750,
       },
+      {
+        label: 'Kalan günlük sipariş paketlerini BİM şubesine bırak',
+        targetX: 1322,
+        targetY: 1020,
+        locationName: 'BİM Süpermarket',
+        actionLabel: 'Teslimatı Bitir',
+        durationMs: 750,
+      },
     ],
   },
   {
@@ -1937,11 +1985,11 @@ export const ROLE_MISSIONS: RoleMission[] = [
     role: 'polat',
     title: 'Özel Mermer Tezgah Kesimi ve Cilalama',
     difficulty: 'Zor',
-    timeLimitSec: 230,
+    timeLimitSec: 250,
     briefing:
-      'Belediye Meydanından proje ölçüsünü al, Mermer Atölyesinde blok kesip cilala ve konutlara monte et.',
-    cashReward: 5600,
-    respectReward: 140,
+      'Belediye Meydanından proje ölçüsünü al, Mermer Atölyesinde blok kesip cilala, konutlara monte et ve Liman ofisine teslimat belgesi bırak.',
+    cashReward: 6200,
+    respectReward: 160,
     steps: [
       {
         label: 'Belediye Meydanı proje ofisinden ölçü krokisini al',
@@ -1969,18 +2017,26 @@ export const ROLE_MISSIONS: RoleMission[] = [
         actionLabel: 'Montajı Bitir',
         durationMs: 850,
       },
+      {
+        label: 'Yenişehir Liman ihracat ofisine irsaliyeyi teslim et',
+        targetX: 5560,
+        targetY: 5140,
+        locationName: 'Yenişehir Limanı',
+        actionLabel: 'İrsaliyeyi Ver',
+        durationMs: 800,
+      },
     ],
   },
   {
     id: 'm_orhan_forklift',
     role: 'orhan',
-    title: 'Lojistik Deposu Forklift Kargo Aktarımı',
+    title: 'Lojistik, Havalimanı & Liman Kargo Zinciri',
     difficulty: 'Orta',
-    timeLimitSec: 185,
+    timeLimitSec: 245,
     briefing:
-      'Lojistik Deposunda forklift ile paletleri istifle, ardından havalimanı kargo apronuna ve BİM deposuna sevkiyat yap.',
-    cashReward: 4650,
-    respectReward: 120,
+      'Lojistik Deposunda forklift ile paletleri istifle, havalimanı apronu, BİM deposu ve Yenişehir Limanına sevkiyatı tamamla.',
+    cashReward: 5750,
+    respectReward: 155,
     steps: [
       {
         label: 'Lojistik Deposunda forklift ile paletleri düzenle',
@@ -2001,12 +2057,20 @@ export const ROLE_MISSIONS: RoleMission[] = [
         durationMs: 800,
       },
       {
-        label: 'Son paleti BİM Süpermarket mal kabul kapısına indir',
+        label: 'Ara paleti BİM Süpermarket mal kabul kapısına indir',
         targetX: 1322,
         targetY: 1020,
         locationName: 'BİM Süpermarket',
         actionLabel: 'Boşalt',
         durationMs: 750,
+      },
+      {
+        label: 'Son konteyner kargoyu Yenişehir Limanına teslim et',
+        targetX: 5560,
+        targetY: 5140,
+        locationName: 'Yenişehir Limanı',
+        actionLabel: 'Limana Teslim Et',
+        durationMs: 850,
       },
     ],
   },
@@ -2015,11 +2079,11 @@ export const ROLE_MISSIONS: RoleMission[] = [
     role: 'selim',
     title: 'Belediye Meydanı, Park ve Okul Çevresi Bakımı',
     difficulty: 'Kolay',
-    timeLimitSec: 175,
+    timeLimitSec: 205,
     briefing:
-      'Belediye Meydanında ekipman kontrolü yap, Şehir Parkını düzenle ve Atatürk İlkokulu çevresini denetle.',
-    cashReward: 4250,
-    respectReward: 135,
+      'Belediye Meydanında ekipman kontrolü yap, Şehir Parkını düzenle, Atatürk İlkokulunu denetle ve Sahil Köprüsü aydınlatmasını kontrol et.',
+    cashReward: 4800,
+    respectReward: 150,
     steps: [
       {
         label: 'Belediye Meydanında günlük bakım görevini başlat',
@@ -2047,18 +2111,26 @@ export const ROLE_MISSIONS: RoleMission[] = [
         actionLabel: 'Kontrolü Tamamla',
         durationMs: 750,
       },
+      {
+        label: 'Körfez Köprüsü ve sahil korkuluklarını kontrol et',
+        targetX: 1120,
+        targetY: 2290,
+        locationName: 'Körfez Köprüsü',
+        actionLabel: 'Köprüyü Onayla',
+        durationMs: 800,
+      },
     ],
   },
   {
     id: 'm_muhterem_kombi',
     role: 'muhterem',
-    title: 'Kombi Basınç Ayarı & Petek Tesisatı',
+    title: 'Kombi Basınç Ayarı & Termik Hat Kontrolü',
     difficulty: 'Orta',
-    timeLimitSec: 180,
+    timeLimitSec: 220,
     briefing:
-      'Teknik Servisten kombi test çantanı al, konutta kombi/petek tamirini yap ve Sağlık Ocağı kazan dairesini kontrol et.',
-    cashReward: 4600,
-    respectReward: 125,
+      'Teknik Servisten çantanı al, konutta kombi/petek tamirini yap, Sağlık Ocağını kontrol et ve Termik Santral ısı hattını onayla.',
+    cashReward: 5300,
+    respectReward: 145,
     steps: [
       {
         label: 'Teknik Servisten kombi tamir çantasını al',
@@ -2085,6 +2157,14 @@ export const ROLE_MISSIONS: RoleMission[] = [
         locationName: 'Sağlık Ocağı',
         actionLabel: 'Hattı Onayla',
         durationMs: 750,
+      },
+      {
+        label: 'Termik ve Enerji Santrali pompa basıncını doğrula',
+        targetX: 4660,
+        targetY: 3820,
+        locationName: 'Termik Santral',
+        actionLabel: 'Basıncı Doğrula',
+        durationMs: 850,
       },
     ],
   },

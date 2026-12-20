@@ -37,7 +37,7 @@ export default function registerDevSW() {
       },
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png', 'file_00000000a3e881f4a3937251a028d6d0_70c24028.png'],
+        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png', 'assets/aistudio/grand-thef-66-icon_b9648a4b.png'],
         manifest: {
           id: '/',
           name: 'GRAND THEFT 66',
@@ -51,13 +51,19 @@ export default function registerDevSW() {
           scope: '/',
           icons: [
             {
-              src: '/file_00000000a3e881f4a3937251a028d6d0_70c24028.png',
+              src: '/pwa-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/file_00000000a3e881f4a3937251a028d6d0_70c24028.png',
+              src: '/pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -87,22 +93,16 @@ export default function registerDevSW() {
               purpose: 'any',
             },
             {
-              src: '/pwa-192x192.png',
+              src: '/icons/android-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/icons/android-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
-            },
-            {
-              src: '/pwa-maskable-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
             },
           ],
         },

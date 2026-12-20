@@ -83,6 +83,7 @@ import type {
   AnyVehicleType,
   DistrictId,
   FarmAnimal,
+  FieldPlotState,
   InteractiveLocation,
   InteriorId,
   InteriorNpc,
@@ -250,6 +251,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     pedestrians: NpcPedestrian[];
     workplaceNpcs: WorkplaceNpc[];
     farmAnimals: FarmAnimal[];
+    fieldStates: FieldPlotState[];
     tracers: ProjectileTracer[];
     particles: WorldParticle[];
     remoteInterpolated: Map<
@@ -317,6 +319,13 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     pedestrians: createInitialPedestrians(),
     workplaceNpcs: createWorkplaceNpcs(),
     farmAnimals: createFarmAnimals(),
+    fieldStates: [
+      { id: 'yeni_0', phase: 'ready', progress: 0, ripenTimer: 0 },
+      { id: 'yeni_1', phase: 'idle', progress: 0, ripenTimer: 0 },
+      { id: 'yeni_2', phase: 'plowed', progress: 0, ripenTimer: 0 },
+      { id: 'yeni_3', phase: 'sown', progress: 0, ripenTimer: 6 },
+      { id: 'rural_farm', phase: 'idle', progress: 0, ripenTimer: 0 },
+    ],
     tracers: [],
     particles: [],
     remoteInterpolated: new Map(),
@@ -1713,7 +1722,8 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     const remoteListBuf: Array<any> = [];
     let lastSurface = 'asphalt';
     let lastBumpMs = 0;
-    let fieldWorkAccum = 0;
+    let lastFieldTipMs = 0;
+    let lastFieldPctMilestone = -1;
 
     const loop = (now: number) => {
       rafId = requestAnimationFrame(loop);
@@ -1741,6 +1751,20 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
 
         if (w.missionTimeLeft > 0) {
           w.missionTimeLeft = Math.max(0, w.missionTimeLeft - dt);
+        }
+
+        // Ripen sown agricultural fields automatically into golden harvest-ready wheat
+        for (const fs of w.fieldStates) {
+          if (fs.phase === 'sown') {
+            fs.ripenTimer += dt;
+            if (fs.ripenTimer >= 16) {
+              fs.phase = 'ready';
+              fs.progress = 0;
+              fs.ripenTimer = 0;
+              const fLabel = fs.id === 'rural_farm' ? 'Çiftlik Tarlası' : `Tarla ${Number(fs.id.split('_')[1]) + 1}`;
+              showToast(`${fLabel} olgunlaştı! Biçerdöver ile hasat yapabilirsiniz.`);
+            }
+          }
         }
 
         p.attackTimer = Math.max(0, p.attackTimer - dt);
@@ -2014,27 +2038,28 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             const farmGripBonus = isFarmHeavy && offRoadSurface ? 1.38 : 1.0;
             const maxSpd =
               vehDef.maxSpeed *
+              0.62 *
               engineMult *
               roleDef.speedBonus *
-              (isFarmHeavy && offRoadSurface ? Math.max(0.95, surfPhys.speedMultiplier * farmSpeedBonus) : surfPhys.speedMultiplier) *
+              (isFarmHeavy && offRoadSurface ? Math.max(0.92, surfPhys.speedMultiplier * farmSpeedBonus) : surfPhys.speedMultiplier) *
               healthFactor;
-            const speedRatio = Math.min(1.0, Math.abs(fwdVel) / Math.max(120, maxSpd));
+            const speedRatio = Math.min(1.0, Math.abs(fwdVel) / Math.max(100, maxSpd));
 
             // Automatic 6-gear torque multiplier (high low-end diesel torque for heavy rigs)
             const gearCurve = isFarmHeavy || isHeavyCommercial
-              ? 1.58 - 0.62 * Math.pow(speedRatio, 1.15)
-              : 1.32 - 0.52 * Math.pow(speedRatio, 1.35);
+              ? 1.48 - 0.56 * Math.pow(speedRatio, 1.15)
+              : 1.24 - 0.48 * Math.pow(speedRatio, 1.35);
             const isTwoWheeler =
               vehDef.vehicleClass === 'motorcycle' || vehDef.vehicleClass === 'bicycle';
             const massFactor = isTwoWheeler
-              ? 1.18
+              ? 1.12
               : isFarmHeavy
-                ? 0.92
+                ? 0.9
                 : isHeavyCommercial
-                  ? 0.86
-                  : Math.min(1.38, Math.max(0.58, 1380 / Math.max(240, vehDef.mass)));
+                  ? 0.84
+                  : Math.min(1.28, Math.max(0.56, 1380 / Math.max(240, vehDef.mass)));
             const effGrip = Math.min(1.25, surfPhys.grip * farmGripBonus);
-            const effAccel = vehDef.acceleration * engineMult * massFactor * gearCurve * effGrip;
+            const effAccel = vehDef.acceleration * 0.64 * engineMult * massFactor * gearCurve * effGrip;
 
             const prevFwdVel = fwdVel;
             if (gas && !handbrake) {
@@ -2042,10 +2067,10 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             } else if (handbrake) {
               fwdVel *= Math.pow(isHeavyCommercial ? 0.28 : surface === 'dirt' ? 0.42 : 0.36, dt);
             } else if (brake) {
-              if (fwdVel > 14) {
+              if (fwdVel > 12) {
                 fwdVel = Math.max(0, fwdVel - vehDef.braking * brakeMult * effGrip * (isHeavyCommercial ? 1.12 : 1) * dt);
               } else {
-                fwdVel = Math.max(isFarmHeavy || isHeavyCommercial ? -105 : -135, fwdVel - effAccel * 0.68 * dt);
+                fwdVel = Math.max(isFarmHeavy || isHeavyCommercial ? -78 : -96, fwdVel - effAccel * 0.62 * dt);
               }
             } else {
               // Natural rolling resistance + light engine braking (stronger anti-jitter stop threshold for heavy trucks)
@@ -2144,20 +2169,72 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
               veh.roll += (targetRoll - veh.roll) * Math.min(1, dt * (isFarmHeavy || isHeavyCommercial ? 4.2 : 7.5));
             }
 
-            // Realistic Agricultural Plowing (dark furrows), Sowing (green/gold seed rows) & Harvesting (wheat chaff)
-            if (isFarmHeavy && workingField && Math.abs(fwdVel) > 20) {
+            // Step-by-Step Agriculture: Plow (Sürme) -> Sow (Ekim) -> Ripen (Büyüme) -> Harvest (Hasat)
+            if (isFarmHeavy && workingField && Math.abs(fwdVel) > 16) {
+              const yeniIdx = YENISEHIR_FIELDS.findIndex(
+                (f) => p.x >= f.x && p.x <= f.x + f.w && p.y >= f.y && p.y <= f.y + f.h
+              );
+              const targetPlotId = yeniIdx >= 0 ? `yeni_${yeniIdx}` : 'rural_farm';
+              const plot = w.fieldStates.find((s) => s.id === targetPlotId);
+              const plotLabel = yeniIdx >= 0 ? `Tarla ${yeniIdx + 1}` : 'Çiftlik Tarlası';
               const isSowing = !isHarvester && veh.fieldMode === 'sow';
-              fieldWorkAccum += dt;
-              if (fieldWorkAccum >= 4.2) {
-                fieldWorkAccum = 0;
-                const bonus = isHarvester ? 65 : isSowing ? 55 : 40;
-                const workMsg = isHarvester
-                  ? `Buğday hasadı yapıldı (+${formatTurkishCash(bonus)})`
-                  : isSowing
-                    ? `Tarlaya tohum ekildi (+${formatTurkishCash(bonus)})`
-                    : `Tarla sürüldü (+${formatTurkishCash(bonus)})`;
-                rt.onMissionReward(bonus, isHarvester ? 6 : isSowing ? 5 : 4, workMsg);
-                showToast(workMsg);
+              if (plot) {
+                if (plot.phase === 'idle' && !isHarvester && !isSowing) {
+                  plot.progress = Math.min(100, plot.progress + dt * 28);
+                  const stepBucket = Math.floor(plot.progress / 25) * 25;
+                  if (stepBucket >= 25 && stepBucket < 100 && stepBucket !== lastFieldPctMilestone) {
+                    lastFieldPctMilestone = stepBucket;
+                    showToast(`${plotLabel} sürme: %${stepBucket}`);
+                  }
+                  if (plot.progress >= 100) {
+                    plot.phase = 'plowed';
+                    plot.progress = 0;
+                    lastFieldPctMilestone = -1;
+                    rt.onMissionReward(180, 12, `${plotLabel} sürüldü! Ekim için hazır.`);
+                    showToast(`${plotLabel} sürüldü (+180 ₺)! Şimdi Ekim moduna geçip tohum ekin.`);
+                  }
+                } else if (plot.phase === 'plowed' && isSowing) {
+                  plot.progress = Math.min(100, plot.progress + dt * 30);
+                  const stepBucket = Math.floor(plot.progress / 25) * 25;
+                  if (stepBucket >= 25 && stepBucket < 100 && stepBucket !== lastFieldPctMilestone) {
+                    lastFieldPctMilestone = stepBucket;
+                    showToast(`${plotLabel} ekim: %${stepBucket}`);
+                  }
+                  if (plot.progress >= 100) {
+                    plot.phase = 'sown';
+                    plot.progress = 0;
+                    plot.ripenTimer = 0;
+                    lastFieldPctMilestone = -1;
+                    rt.onMissionReward(220, 15, `${plotLabel} ekildi! Ekinler büyüyor.`);
+                    showToast(`${plotLabel} tohum ekildi (+220 ₺)! Ekinler yakında olgunlaşacak.`);
+                  }
+                } else if (plot.phase === 'ready' && isHarvester) {
+                  plot.progress = Math.min(100, plot.progress + dt * 32);
+                  const stepBucket = Math.floor(plot.progress / 25) * 25;
+                  if (stepBucket >= 25 && stepBucket < 100 && stepBucket !== lastFieldPctMilestone) {
+                    lastFieldPctMilestone = stepBucket;
+                    showToast(`${plotLabel} hasat: %${stepBucket}`);
+                  }
+                  if (plot.progress >= 100) {
+                    plot.phase = 'idle';
+                    plot.progress = 0;
+                    lastFieldPctMilestone = -1;
+                    rt.onMissionReward(520, 28, `${plotLabel} hasadı tamamlandı!`);
+                    showToast(`${plotLabel} hasat tamamlandı (+520 ₺)! Tarla tekrar sürülebilir.`);
+                  }
+                } else if (now - lastFieldTipMs > 3800) {
+                  lastFieldTipMs = now;
+                  if (plot.phase === 'idle') {
+                    showToast(`${plotLabel}: Önce traktörde "Sürme" modu ile tarlayı sürün.`);
+                  } else if (plot.phase === 'plowed') {
+                    showToast(`${plotLabel}: Tarla sürüldü! Traktörde "Ekim" moduna geçip tohum ekin.`);
+                  } else if (plot.phase === 'sown') {
+                    const left = Math.max(1, Math.ceil(16 - plot.ripenTimer));
+                    showToast(`${plotLabel}: Ekinler büyüyor (${left} sn kaldı).`);
+                  } else if (plot.phase === 'ready') {
+                    showToast(`${plotLabel}: Hasada hazır! Biçerdöver ile biçin.`);
+                  }
+                }
               }
               if (isHarvester && Math.random() < 0.78 && w.particles.length < 160) {
                 w.particles.push({
@@ -2897,6 +2974,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
                 pedestrians: w.pedestrians,
                 workplaceNpcs: w.workplaceNpcs,
                 farmAnimals: w.farmAnimals,
+                fieldStates: w.fieldStates,
                 tracers: w.tracers,
                 particles: w.particles,
                 remoteMembers: remoteListBuf,
@@ -2938,6 +3016,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           pedestrians: w.pedestrians,
           workplaceNpcs: w.workplaceNpcs,
           farmAnimals: w.farmAnimals,
+          fieldStates: w.fieldStates,
           tracers: w.tracers,
           particles: w.particles,
           remoteMembers: remoteListBuf,
@@ -3145,7 +3224,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         const bCount = Object.values(basketRef.current).reduce((s, q) => s + (q || 0), 0);
         const curWeapon = curProfile.selectedWeapon ?? 'yumruk';
 
-        const speedVal = Math.round(Math.abs(p.speed) * (activeVeh?.isAircraft ? 0.85 : 0.42));
+        const speedVal = Math.round(Math.abs(p.speed) * (activeVeh?.isAircraft ? 0.75 : 0.52));
         const altVal = Math.round((activeVeh?.z || 0) * 1.8);
         const vehHpVal = activeVeh ? activeVeh.health : 100;
         const posBucketX = Math.round(p.x / 10) * 10;

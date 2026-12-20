@@ -1636,7 +1636,8 @@ export function createDetailedVehicleRig(
 
   // 3. SCULPTED CARS / SUVS / HATCHBACKS / COUPES (Tofaş Doğan SLX, BMW M3, Hyundai ix35, Peugeot 307, Renault Megane 4)
   const isVan = type === 'van';
-  const isSuv = type === 'ix35' || type === 'havalimani_araci';
+  const isIx35 = type === 'ix35';
+  const isSuv = isIx35 || type === 'havalimani_araci';
   const isTofas = type === 'tofas';
   const isBmwM3 = type === 'bmw_m3';
   const isPeugeot307 = type === 'peugeot_307';
@@ -1644,10 +1645,10 @@ export function createDetailedVehicleRig(
   const isPolice = isPoliceFlag || type === 'police';
   const isAirportService = type === 'havalimani_araci';
 
-  const length = isVan ? 44 : isSuv ? 41 : isPeugeot307 ? 36 : isMegane4 ? 41 : isBmwM3 ? 40 : 38;
-  const width = isVan ? 21.5 : isSuv ? 21.0 : isBmwM3 ? 20.2 : isMegane4 ? 19.8 : 18.8;
-  const bodyH = isVan ? 11.2 : isSuv ? 9.4 : isBmwM3 ? 6.8 : isMegane4 ? 7.0 : 7.4;
-  const groundClearance = isSuv ? 4.3 : isBmwM3 ? 2.4 : isMegane4 ? 2.7 : 3.0;
+  const length = isVan ? 44 : isIx35 ? 42.5 : isSuv ? 41 : isPeugeot307 ? 36 : isMegane4 ? 41 : isBmwM3 ? 40 : isTofas ? 40.5 : 38;
+  const width = isVan ? 21.5 : isIx35 ? 21.8 : isSuv ? 21.0 : isBmwM3 ? 20.2 : isMegane4 ? 19.8 : isTofas ? 18.6 : 18.8;
+  const bodyH = isVan ? 11.2 : isIx35 ? 9.8 : isSuv ? 9.4 : isBmwM3 ? 6.8 : isMegane4 ? 7.0 : isTofas ? 7.2 : 7.4;
+  const groundClearance = isIx35 ? 4.8 : isSuv ? 4.3 : isBmwM3 ? 2.4 : isMegane4 ? 2.7 : isTofas ? 2.9 : 3.0;
 
   // Main Lower Body
   const lowerChassis = new THREE.Mesh(new THREE.BoxGeometry(length, bodyH, width), bodyMat);
@@ -1656,12 +1657,24 @@ export function createDetailedVehicleRig(
   lowerChassis.receiveShadow = true;
   chassisGroup.add(lowerChassis);
 
-  // Subtle Sculpted Hood Slope & Wheel Arch Flared Fenders
-  const hoodLen = isPeugeot307 ? length * 0.24 : length * 0.3;
-  const hood = new THREE.Mesh(new THREE.BoxGeometry(hoodLen, isBmwM3 ? 1.5 : 1.0, width * 0.92), bodyMat);
-  hood.position.set(length * 0.5 - hoodLen * 0.5 - 0.5, groundClearance + bodyH + 0.2, 0);
-  hood.rotation.z = isBmwM3 || isMegane4 ? -0.06 : -0.03;
+  // Subtle Sculpted Hood Slope & Rear Deck
+  const hoodLen = isPeugeot307 ? length * 0.24 : isTofas ? length * 0.31 : isIx35 ? length * 0.29 : length * 0.3;
+  const hood = new THREE.Mesh(new THREE.BoxGeometry(hoodLen, isBmwM3 ? 1.5 : isTofas ? 0.65 : 1.0, width * 0.92), bodyMat);
+  hood.position.set(length * 0.5 - hoodLen * 0.5 - 0.4, groundClearance + bodyH + (isTofas ? 0.15 : 0.25), 0);
+  hood.rotation.z = isBmwM3 || isMegane4 ? -0.06 : isTofas ? -0.01 : isIx35 ? -0.05 : -0.03;
   chassisGroup.add(hood);
+
+  // Classic Tofaş flat boxy trunk lid & character crease
+  if (isTofas) {
+    const trunkDeck = new THREE.Mesh(new THREE.BoxGeometry(length * 0.26, 0.75, width * 0.92), bodyMat);
+    trunkDeck.position.set(-length * 0.5 + length * 0.13 + 0.3, groundClearance + bodyH + 0.22, 0);
+    trunkDeck.castShadow = true;
+    chassisGroup.add(trunkDeck);
+    // Crisp hood center bulge crease
+    const hoodRib = new THREE.Mesh(new THREE.BoxGeometry(hoodLen * 0.88, 0.28, width * 0.36), bodyMat);
+    hoodRib.position.set(hood.position.x, hood.position.y + 0.35, 0);
+    chassisGroup.add(hoodRib);
+  }
 
   // Power dome bulge on BMW M3 hood
   if (isBmwM3) {
@@ -1681,13 +1694,34 @@ export function createDetailedVehicleRig(
     chassisGroup.add(band);
   }
 
-  // Classic Tofaş Doğan SLX black molding & chrome trim bar
+  // Classic Tofaş Doğan SLX black molding, chrome trim bar, door handles & mudflaps
   if (isTofas) {
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(length * 0.97, 0.9, width + 0.35), darkMat);
-    trim.position.y = groundClearance + 2.8;
-    const chromeBar = new THREE.Mesh(new THREE.BoxGeometry(length * 0.97, 0.35, width + 0.4), rimMat);
-    chromeBar.position.y = groundClearance + 3.4;
-    chassisGroup.add(trim, chromeBar);
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(length * 0.98, 1.0, width + 0.4), darkMat);
+    trim.position.y = groundClearance + 2.75;
+    const chromeBar = new THREE.Mesh(new THREE.BoxGeometry(length * 0.98, 0.38, width + 0.46), rimMat);
+    chromeBar.position.y = groundClearance + 3.45;
+    const beltStrip = new THREE.Mesh(new THREE.BoxGeometry(length * 0.98, 0.26, width + 0.25), darkMat);
+    beltStrip.position.y = groundClearance + bodyH - 0.7;
+    chassisGroup.add(trim, chromeBar, beltStrip);
+    for (const sz of [-width * 0.49, width * 0.49]) {
+      for (const mx of [-length * 0.44, length * 0.21]) {
+        const flap = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.2, 2.4), darkMat);
+        flap.position.set(mx, groundClearance - 0.35, sz);
+        chassisGroup.add(flap);
+      }
+    }
+  }
+
+  // Hyundai ix35 dark plastic lower SUV body cladding & sculpted side rocker skirt
+  if (isIx35) {
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(length * 0.99, 2.1, width + 0.32), darkMat);
+    skirt.position.y = groundClearance + 1.05;
+    const silverRocker = new THREE.Mesh(new THREE.BoxGeometry(length * 0.48, 0.55, width + 0.55), rimMat);
+    silverRocker.position.y = groundClearance + 1.1;
+    const crease = new THREE.Mesh(new THREE.BoxGeometry(length * 0.72, 0.45, width + 0.38), bodyMat);
+    crease.position.set(-1.0, groundClearance + bodyH * 0.72, 0);
+    crease.rotation.z = -0.06;
+    chassisGroup.add(skirt, silverRocker, crease);
   }
 
   // Flared wheel arch eyebrows
@@ -1699,10 +1733,10 @@ export function createDetailedVehicleRig(
     [-archX, -width * 0.5],
   ]) {
     const arch = new THREE.Mesh(
-      new THREE.BoxGeometry(isSuv ? 9.6 : 8.4, 1.5, 1.3),
+      new THREE.BoxGeometry(isSuv ? 10.2 : isTofas ? 8.8 : 8.4, isIx35 ? 2.0 : 1.5, isIx35 ? 1.8 : 1.3),
       isSuv ? darkMat : bodyMat
     );
-    arch.position.set(ax, groundClearance + (isSuv ? 4.4 : 3.4), az);
+    arch.position.set(ax, groundClearance + (isIx35 ? 4.4 : isSuv ? 4.2 : 3.4), az);
     chassisGroup.add(arch);
   }
 
@@ -1716,19 +1750,19 @@ export function createDetailedVehicleRig(
       : bodyMat
   );
   doorPanel.position.set(-length * 0.16, 0, 0);
-  const mirrorL = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.4, 2.0), isBmwM3 ? darkMat : bodyMat);
+  const mirrorL = new THREE.Mesh(new THREE.BoxGeometry(isIx35 ? 2.2 : 1.7, isIx35 ? 1.6 : 1.4, isIx35 ? 2.5 : 2.0), isBmwM3 || isTofas ? darkMat : bodyMat);
   mirrorL.position.set(-1.5, bodyH * 0.45, -1.0);
   doorPivot.add(doorPanel, mirrorL);
   chassisGroup.add(doorPivot);
 
-  const mirrorR = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.4, 2.0), isBmwM3 ? darkMat : bodyMat);
+  const mirrorR = new THREE.Mesh(new THREE.BoxGeometry(isIx35 ? 2.2 : 1.7, isIx35 ? 1.6 : 1.4, isIx35 ? 2.5 : 2.0), isBmwM3 || isTofas ? darkMat : bodyMat);
   mirrorR.position.set(length * 0.12 - 1.5, bodyH * 0.95 + groundClearance, width * 0.5 + 1.15);
   chassisGroup.add(mirrorR);
 
   // Sculpted Cabin Greenhouse with Sloped Windshield & Rear Glass
-  const cabinLen = isVan ? length * 0.74 : isSuv ? length * 0.6 : isPeugeot307 ? length * 0.58 : isBmwM3 ? length * 0.46 : length * 0.5;
-  const cabinH = isVan ? 8.0 : isSuv ? 6.8 : isBmwM3 ? 5.2 : 5.9;
-  const cabinX = isVan ? -2 : isSuv ? -2.8 : isPeugeot307 ? -4.2 : isMegane4 ? -1.4 : isBmwM3 ? -1.6 : -1.8;
+  const cabinLen = isVan ? length * 0.74 : isIx35 ? length * 0.62 : isSuv ? length * 0.6 : isPeugeot307 ? length * 0.58 : isBmwM3 ? length * 0.46 : isTofas ? length * 0.49 : length * 0.5;
+  const cabinH = isVan ? 8.0 : isIx35 ? 6.9 : isSuv ? 6.8 : isBmwM3 ? 5.2 : isTofas ? 6.35 : 5.9;
+  const cabinX = isVan ? -2 : isIx35 ? -3.0 : isSuv ? -2.8 : isPeugeot307 ? -4.2 : isMegane4 ? -1.4 : isBmwM3 ? -1.6 : isTofas ? -0.9 : -1.8;
   const glassMat = new THREE.MeshStandardMaterial({
     color: 0x0b1220,
     roughness: 0.12,
@@ -1736,50 +1770,90 @@ export function createDetailedVehicleRig(
   });
 
   const cabin = new THREE.Mesh(
-    new THREE.BoxGeometry(cabinLen, cabinH, width * 0.84),
+    new THREE.BoxGeometry(cabinLen, cabinH, width * (isTofas ? 0.86 : 0.84)),
     glassMat
   );
   cabin.position.set(cabinX, bodyH + groundClearance + cabinH * 0.42, 0);
   cabin.castShadow = true;
   chassisGroup.add(cabin);
 
+  // Body-colored B & C pillars on Tofaş for unmistakable 3-box sedan profile
+  if (isTofas) {
+    for (const pz of [-width * 0.435, width * 0.435]) {
+      for (const px of [cabinX - cabinLen * 0.47, cabinX - 0.1, cabinX + cabinLen * 0.47]) {
+        const pillar = new THREE.Mesh(
+          new THREE.BoxGeometry(px === cabinX - cabinLen * 0.47 ? 1.85 : 0.9, cabinH, 0.55),
+          bodyMat
+        );
+        pillar.position.set(px, cabin.position.y, pz);
+        chassisGroup.add(pillar);
+      }
+    }
+  }
+
   // Sloped Front Windshield
   const windshield = new THREE.Mesh(
     new THREE.BoxGeometry(1.2, cabinH * 1.05, width * 0.82),
     glassMat
   );
-  windshield.position.set(cabinX + cabinLen * 0.5 + 1.4, cabin.position.y - 0.1, 0);
-  windshield.rotation.z = isPeugeot307 ? -0.58 : -0.44;
+  windshield.position.set(cabinX + cabinLen * 0.5 + (isTofas ? 1.0 : 1.4), cabin.position.y - 0.1, 0);
+  windshield.rotation.z = isPeugeot307 ? -0.58 : isTofas ? -0.32 : isIx35 ? -0.48 : -0.44;
   chassisGroup.add(windshield);
 
-  // Sloped Rear Window (steep hatch on Peugeot 307, sporty fastback on M3/Megane)
+  // Sloped Rear Window
   const rearGlass = new THREE.Mesh(
     new THREE.BoxGeometry(1.2, cabinH * 1.0, width * 0.82),
     glassMat
   );
-  rearGlass.position.set(cabinX - cabinLen * 0.5 - (isPeugeot307 ? 0.6 : 1.3), cabin.position.y - 0.15, 0);
-  rearGlass.rotation.z = isPeugeot307 ? 0.2 : isBmwM3 || isMegane4 ? 0.48 : 0.35;
+  rearGlass.position.set(cabinX - cabinLen * 0.5 - (isPeugeot307 ? 0.6 : isTofas ? 0.95 : 1.3), cabin.position.y - 0.15, 0);
+  rearGlass.rotation.z = isPeugeot307 ? 0.2 : isTofas ? 0.26 : isIx35 ? 0.34 : isBmwM3 || isMegane4 ? 0.48 : 0.35;
   chassisGroup.add(rearGlass);
 
   // Painted Roof Cap & SUV Roof Rails
   const roofCap = new THREE.Mesh(
-    new THREE.BoxGeometry(cabinLen * 0.92, 0.95, width * 0.83),
+    new THREE.BoxGeometry(cabinLen * (isTofas ? 0.98 : 0.92), 0.95, width * (isTofas ? 0.86 : 0.83)),
     isBmwM3 ? darkMat : bodyMat
   );
   roofCap.position.set(cabin.position.x, cabin.position.y + cabinH * 0.48, 0);
   chassisGroup.add(roofCap);
 
+  if (isTofas) {
+    // Classic roof rain gutter rails
+    for (const rz of [-width * 0.435, width * 0.435]) {
+      const drip = new THREE.Mesh(new THREE.BoxGeometry(cabinLen * 0.98, 0.3, 0.35), rimMat);
+      drip.position.set(cabin.position.x, roofCap.position.y + 0.1, rz);
+      chassisGroup.add(drip);
+    }
+  }
+
   if (isSuv) {
     for (const rz of [-width * 0.34, width * 0.34]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(cabinLen * 0.78, 0.8, 0.9), rimMat);
-      rail.position.set(cabin.position.x, roofCap.position.y + 0.75, rz);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(cabinLen * 0.82, 0.85, 0.95), rimMat);
+      rail.position.set(cabin.position.x - 0.3, roofCap.position.y + 0.82, rz);
       chassisGroup.add(rail);
     }
-    // Silver front & rear skid plates on Hyundai ix35
-    const skidF = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.5, width * 0.55), rimMat);
-    skidF.position.set(length * 0.5 + 0.7, groundClearance + 0.8, 0);
+    if (isIx35) {
+      // Crossbars + sculpted rear hatch roof spoiler + silver skid plates + dual exhaust tips
+      for (const cx of [cabin.position.x - cabinLen * 0.22, cabin.position.x + cabinLen * 0.16]) {
+        const crossbar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.45, width * 0.68), darkMat);
+        crossbar.position.set(cx, roofCap.position.y + 1.1, 0);
+        chassisGroup.add(crossbar);
+      }
+      const spoiler = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.9, width * 0.78), bodyMat);
+      spoiler.position.set(cabin.position.x - cabinLen * 0.52, roofCap.position.y + 0.1, 0);
+      spoiler.rotation.z = 0.08;
+      chassisGroup.add(spoiler);
+      for (const ez of [-width * 0.27, width * 0.27]) {
+        const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 1.8, 8), rimMat);
+        tip.rotation.z = Math.PI * 0.5;
+        tip.position.set(-length * 0.5 - 0.85, groundClearance + 1.0, ez);
+        chassisGroup.add(tip);
+      }
+    }
+    const skidF = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.65, width * 0.58), rimMat);
+    skidF.position.set(length * 0.5 + 0.75, groundClearance + 0.85, 0);
     const skidR = skidF.clone();
-    skidR.position.x = -length * 0.5 - 0.6;
+    skidR.position.x = -length * 0.5 - 0.68;
     chassisGroup.add(skidF, skidR);
   }
 
@@ -1797,13 +1871,58 @@ export function createDetailedVehicleRig(
   }
 
   // Front Grille & Bumpers
-  const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.4, width * 0.97), isTofas ? rimMat : darkMat);
-  frontBumper.position.set(length * 0.5 + 0.55, groundClearance + 1.4, 0);
-  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.2, width * 0.97), isTofas ? rimMat : darkMat);
-  rearBumper.position.set(-length * 0.5 - 0.45, groundClearance + 1.4, 0);
+  const frontBumper = new THREE.Mesh(
+    new THREE.BoxGeometry(isTofas ? 2.1 : 1.8, isTofas ? 2.3 : 2.5, width * 0.99),
+    isTofas ? darkMat : isIx35 ? darkMat : darkMat
+  );
+  frontBumper.position.set(length * 0.5 + 0.6, groundClearance + 1.3, 0);
+  const rearBumper = new THREE.Mesh(
+    new THREE.BoxGeometry(isTofas ? 1.9 : 1.5, isTofas ? 2.2 : 2.4, width * 0.99),
+    darkMat
+  );
+  rearBumper.position.set(-length * 0.5 - 0.5, groundClearance + 1.3, 0);
   chassisGroup.add(frontBumper, rearBumper);
 
-  if (isBmwM3) {
+  if (isTofas) {
+    // Iconic Tofaş chrome bumper strips + rubber bumper guards + slatted black grille + red center badge
+    const fChrome = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.55, width * 0.99), rimMat);
+    fChrome.position.set(length * 0.5 + 0.72, groundClearance + 1.75, 0);
+    const rChrome = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.55, width * 0.99), rimMat);
+    rChrome.position.set(-length * 0.5 - 0.62, groundClearance + 1.75, 0);
+    const tofasGrille = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.35, width * 0.44), darkMat);
+    tofasGrille.position.set(length * 0.5 + 0.25, groundClearance + bodyH * 0.61, 0);
+    const slat1 = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.28, width * 0.42), rimMat);
+    slat1.position.set(length * 0.5 + 0.3, groundClearance + bodyH * 0.69, 0);
+    const slat2 = slat1.clone();
+    slat2.position.y = groundClearance + bodyH * 0.53;
+    const emblem = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.85, 1.3), new THREE.MeshBasicMaterial({ color: 0xdc2626 }));
+    emblem.position.set(length * 0.5 + 0.35, groundClearance + bodyH * 0.61, 0);
+    // Classic rear TR/66 plate recess
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.6, 5.2), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+    plate.position.set(-length * 0.5 - 0.35, groundClearance + bodyH * 0.58, 0);
+    chassisGroup.add(fChrome, rChrome, tofasGrille, slat1, slat2, emblem, plate);
+  } else if (isIx35) {
+    // Signature Hyundai ix35 hexagonal chrome-barred grille + emblem + fog-light pods
+    const hexUpper = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.5, width * 0.34), darkMat);
+    hexUpper.position.set(length * 0.5 + 0.26, groundClearance + bodyH * 0.65, 0);
+    const hexLower = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.6, width * 0.46), darkMat);
+    hexLower.position.set(length * 0.5 + 0.3, groundClearance + bodyH * 0.36, 0);
+    const chromeWing = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.55, width * 0.44), rimMat);
+    chromeWing.position.set(length * 0.5 + 0.36, groundClearance + bodyH * 0.62, 0);
+    const hyBadge = new THREE.Mesh(new THREE.BoxGeometry(1.32, 1.0, 1.7), rimMat);
+    hyBadge.position.set(length * 0.5 + 0.4, groundClearance + bodyH * 0.62, 0);
+    chassisGroup.add(hexUpper, hexLower, chromeWing, hyBadge);
+    for (const fz of [-width * 0.38, width * 0.38]) {
+      const fogPod = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.5, 2.4), darkMat);
+      fogPod.position.set(length * 0.5 + 0.38, groundClearance + 2.15, fz);
+      const fogBulb = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.8, 1.1), new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+      fogBulb.position.set(length * 0.5 + 0.44, groundClearance + 2.15, fz);
+      chassisGroup.add(fogPod, fogBulb);
+    }
+    const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.6, 5.2), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+    rearPlate.position.set(-length * 0.5 - 0.35, groundClearance + bodyH * 0.52, 0);
+    chassisGroup.add(rearPlate);
+  } else if (isBmwM3) {
     // Iconic BMW Double Kidney Grille
     for (const gz of [-2.4, 2.4]) {
       const kidney = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.8, 3.2), darkMat);
@@ -1820,10 +1939,10 @@ export function createDetailedVehicleRig(
 
   // Wheels
   const wheels: THREE.Mesh[] = [];
-  const wheelR = isSuv ? 4.3 : isBmwM3 ? 3.8 : 3.6;
-  const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, isBmwM3 ? 3.0 : 2.6, 16);
+  const wheelR = isIx35 ? 4.65 : isSuv ? 4.3 : isBmwM3 ? 3.8 : 3.6;
+  const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, isIx35 || isBmwM3 ? 3.1 : 2.6, 16);
   wheelGeo.rotateX(Math.PI * 0.5);
-  const rimGeo = new THREE.CylinderGeometry(wheelR * 0.58, wheelR * 0.58, isBmwM3 ? 3.15 : 2.75, 10);
+  const rimGeo = new THREE.CylinderGeometry(wheelR * 0.62, wheelR * 0.62, isIx35 || isBmwM3 ? 3.25 : 2.75, isTofas ? 8 : 10);
   rimGeo.rotateX(Math.PI * 0.5);
 
   const wx = length * 0.32;
@@ -1841,21 +1960,32 @@ export function createDetailedVehicleRig(
     wheels.push(w);
   }
 
-  // Headlights & Taillights (C-LED DRLs on Renault Megane 4, sharp wide rear lights)
-  const headMat = new THREE.MeshBasicMaterial({ color: isBmwM3 || isMegane4 ? 0xe0f2fe : 0xfef08a });
+  // Headlights & Taillights (Tofaş boxy amber-cornered, ix35 swept LEDs, Megane 4 C-LED DRLs)
+  const headMat = new THREE.MeshBasicMaterial({ color: isBmwM3 || isMegane4 || isIx35 ? 0xe0f2fe : 0xfef08a });
   const tailLights = new THREE.MeshBasicMaterial({ color: 0xb91c1c });
+  const amberMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
   for (const pz of [-width * 0.34, width * 0.34]) {
     const hl = new THREE.Mesh(
-      new THREE.BoxGeometry(1, isMegane4 ? 1.8 : 2.0, isTofas ? 4.2 : 3.6),
+      new THREE.BoxGeometry(1.05, isTofas ? 2.25 : isIx35 ? 1.85 : isMegane4 ? 1.8 : 2.0, isTofas ? 4.35 : isIx35 ? 4.6 : 3.6),
       headMat
     );
-    hl.position.set(length * 0.5 + 0.3, groundClearance + bodyH * 0.62, pz);
+    hl.position.set(length * 0.5 + 0.32, groundClearance + bodyH * (isIx35 ? 0.68 : 0.62), pz);
+    if (isIx35) hl.rotation.x = pz > 0 ? -0.14 : 0.14;
     const tl = new THREE.Mesh(
-      new THREE.BoxGeometry(1, 1.8, isMegane4 ? 5.6 : 3.8),
+      new THREE.BoxGeometry(1.05, isTofas ? 2.15 : isIx35 ? 1.9 : 1.8, isMegane4 ? 5.6 : isTofas ? 4.8 : isIx35 ? 5.2 : 3.8),
       tailLights
     );
-    tl.position.set(-length * 0.5 - 0.3, groundClearance + bodyH * 0.62, pz);
+    tl.position.set(-length * 0.5 - 0.32, groundClearance + bodyH * (isIx35 ? 0.66 : 0.61), pz);
     chassisGroup.add(hl, tl);
+
+    if (isTofas) {
+      // Unmistakable Tofaş amber corner turn signals front & rear
+      const fAmber = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.2, 1.35), amberMat);
+      fAmber.position.set(length * 0.5 + 0.34, groundClearance + bodyH * 0.62, pz > 0 ? width * 0.44 : -width * 0.44);
+      const rAmber = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.85, 4.75), amberMat);
+      rAmber.position.set(-length * 0.5 - 0.34, groundClearance + bodyH * 0.72, pz);
+      chassisGroup.add(fAmber, rAmber);
+    }
 
     if (isMegane4) {
       const drl = new THREE.Mesh(

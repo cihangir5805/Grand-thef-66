@@ -24,6 +24,7 @@ import {
   YENISEHIR_ROAD_X,
   YENISEHIR_ROAD_Y,
   getTerrainHeight,
+  getTerrainSlope,
   getTerrainSurface,
 } from './terrain';
 import { getRoleById } from '../data/gameCatalog';
@@ -42,6 +43,7 @@ import {
 } from './threeModels';
 import type {
   FarmAnimal,
+  FieldPlotState,
   GraphicsQuality,
   InteriorDefinition,
   InteriorNpc,
@@ -83,6 +85,7 @@ export interface ThreeWorldSyncState {
   pedestrians: NpcPedestrian[];
   workplaceNpcs?: WorkplaceNpc[];
   farmAnimals?: FarmAnimal[];
+  fieldStates?: FieldPlotState[];
   tracers?: ProjectileTracer[];
   particles?: WorldParticle[];
   remoteMembers: Array<
@@ -196,6 +199,31 @@ export class ThreeWorldController {
   private dynamicGroup: THREE.Group;
   private missionBeacon: THREE.Group;
   private waterMesh!: THREE.Mesh;
+  private oceanMesh!: THREE.Mesh;
+  private seaBoats: Array<{
+    group: THREE.Group;
+    mode: 'line' | 'loop';
+    x0: number;
+    z0: number;
+    x1: number;
+    z1: number;
+    cx: number;
+    cz: number;
+    rx: number;
+    rz: number;
+    speed: number;
+    phase: number;
+    bobAmp: number;
+  }> = [];
+  private fieldVisuals: Map<
+    string,
+    {
+      baseMat: THREE.MeshStandardMaterial;
+      stripeMat: THREE.MeshStandardMaterial;
+      cropGroup: THREE.Group;
+      lastPhase: string;
+    }
+  > = new Map();
   private lampBulbsMat!: THREE.MeshBasicMaterial;
   private runwayEdgeMat!: THREE.MeshBasicMaterial;
   private radarDishes: THREE.Object3D[] = [];
@@ -346,7 +374,7 @@ export class ThreeWorldController {
   };
 
   private buildTerrainAndRoads() {
-    const segs = 104;
+    const segs = 128;
     const terrainGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, segs, segs);
     terrainGeo.rotateX(-Math.PI * 0.5);
     const pos = terrainGeo.attributes.position;
@@ -403,9 +431,33 @@ export class ThreeWorldController {
     terrainMesh.receiveShadow = true;
     this.cityGroup.add(terrainMesh);
 
+    // Expansive Outer Ocean Sea (replaces world-edge void with living sea horizon)
+    const oceanMat = new THREE.MeshStandardMaterial({
+      color: 0x0a4268,
+      roughness: 0.16,
+      metalness: 0.58,
+    });
+    this.oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(22000, 22000), oceanMat);
+    this.oceanMesh.rotation.x = -Math.PI * 0.5;
+    this.oceanMesh.position.set(WORLD_SIZE * 0.5, -1.65, WORLD_SIZE * 0.5);
+    this.cityGroup.add(this.oceanMesh);
+
+    // Subtle Coastal Sand / Quay Border framing the island land perimeter
+    const quayMat = new THREE.MeshStandardMaterial({ color: 0x948063, roughness: 0.92 });
+    for (const [qx, qz, qw, qd] of [
+      [WORLD_SIZE * 0.5, -28, WORLD_SIZE + 80, 62],
+      [WORLD_SIZE * 0.5, WORLD_SIZE + 28, WORLD_SIZE + 80, 62],
+      [-28, WORLD_SIZE * 0.5, 62, WORLD_SIZE + 80],
+      [WORLD_SIZE + 28, WORLD_SIZE * 0.5, 62, WORLD_SIZE + 80],
+    ]) {
+      const skirt = new THREE.Mesh(new THREE.BoxGeometry(qw, 6, qd), quayMat);
+      skirt.position.set(qx, -2.9, qz);
+      this.cityGroup.add(skirt);
+    }
+
     // Bay Water + Bridge
     this.waterMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(BAY_BOUNDS.xMax, BAY_BOUNDS.yMax - BAY_BOUNDS.yMin),
+      new THREE.PlaneGeometry(BAY_BOUNDS.xMax + 340, BAY_BOUNDS.yMax - BAY_BOUNDS.yMin),
       new THREE.MeshStandardMaterial({
         color: 0x0b3b5b,
         roughness: 0.14,
@@ -414,11 +466,132 @@ export class ThreeWorldController {
     );
     this.waterMesh.rotation.x = -Math.PI * 0.5;
     this.waterMesh.position.set(
-      BAY_BOUNDS.xMax * 0.5,
+      (BAY_BOUNDS.xMax - 340) * 0.5,
       -0.8,
       (BAY_BOUNDS.yMin + BAY_BOUNDS.yMax) * 0.5
     );
     this.cityGroup.add(this.waterMesh);
+
+    // Animated Ships & Boats in the Bay & Surrounding Sea
+    const createShipRig = (kind: 'cargo' | 'ferry' | 'fishing' | 'speedboat'): THREE.Group => {
+      const g = new THREE.Group();
+      const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 });
+      const darkHullMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.58 });
+      const redHullMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.55 });
+      const glassMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.2, metalness: 0.7 });
+      const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
+
+      if (kind === 'cargo') {
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(155, 16, 40), darkHullMat);
+        hull.position.y = 6;
+        const lower = new THREE.Mesh(new THREE.BoxGeometry(148, 6, 36), redHullMat);
+        lower.position.y = 1.5;
+        const bow = new THREE.Mesh(new THREE.ConeGeometry(21, 30, 4), darkHullMat);
+        bow.rotation.set(0, Math.PI * 0.25, -Math.PI * 0.5);
+        bow.scale.set(0.75, 1, 1.32);
+        bow.position.set(92, 6.5, 0);
+        const bridge = new THREE.Mesh(new THREE.BoxGeometry(24, 30, 32), whiteMat);
+        bridge.position.set(-54, 28, 0);
+        const win = new THREE.Mesh(new THREE.BoxGeometry(2, 6, 26), glassMat);
+        win.position.set(-41.5, 36, 0);
+        const funnel = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.2, 16, 10), yellowMat);
+        funnel.position.set(-60, 48, 0);
+        g.add(hull, lower, bow, bridge, win, funnel);
+        const containerColors = [0xdc2626, 0x2563eb, 0x059669, 0xd97706, 0x0284c7];
+        for (let r = 0; r < 5; r++) {
+          for (let c = -1; c <= 1; c++) {
+            const box = new THREE.Mesh(
+              new THREE.BoxGeometry(18, 9.5, 9.5),
+              new THREE.MeshStandardMaterial({ color: containerColors[(r + c + 3) % containerColors.length], roughness: 0.65 })
+            );
+            box.position.set(-22 + r * 20, 19, c * 10.5);
+            g.add(box);
+          }
+        }
+      } else if (kind === 'ferry') {
+        // Classic Turkish Vapur Ferry
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(88, 10, 26), whiteMat);
+        hull.position.y = 4;
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(90, 2.2, 26.6), new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.4 }));
+        stripe.position.y = 7.5;
+        const deck1 = new THREE.Mesh(new THREE.BoxGeometry(66, 9, 21), whiteMat);
+        deck1.position.y = 13.5;
+        const deck2 = new THREE.Mesh(new THREE.BoxGeometry(46, 8, 18), whiteMat);
+        deck2.position.y = 22;
+        const win1 = new THREE.Mesh(new THREE.BoxGeometry(58, 4.2, 21.6), glassMat);
+        win1.position.y = 14.5;
+        const win2 = new THREE.Mesh(new THREE.BoxGeometry(38, 3.8, 18.6), glassMat);
+        win2.position.y = 22.8;
+        const funnel = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.8, 14, 10), yellowMat);
+        funnel.position.set(-2, 32, 0);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3.3, 3.2, 10), redHullMat);
+        cap.position.set(-2, 38, 0);
+        g.add(hull, stripe, deck1, deck2, win1, win2, funnel, cap);
+      } else if (kind === 'fishing') {
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(38, 7, 14), new THREE.MeshStandardMaterial({ color: 0x1e40af, roughness: 0.6 }));
+        hull.position.y = 2.8;
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(39, 1.4, 14.5), redHullMat);
+        trim.position.y = 5.6;
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(12, 9, 10), whiteMat);
+        cabin.position.set(-6, 10, 0);
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 18, 6), whiteMat);
+        mast.position.set(6, 14, 0);
+        g.add(hull, trim, cabin, mast);
+      } else {
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(28, 4.2, 10.5), whiteMat);
+        hull.position.y = 1.8;
+        const nose = new THREE.Mesh(new THREE.ConeGeometry(5.8, 12, 4), whiteMat);
+        nose.rotation.set(0, Math.PI * 0.25, -Math.PI * 0.5);
+        nose.scale.set(0.45, 1, 1.2);
+        nose.position.set(19, 1.8, 0);
+        const windshield = new THREE.Mesh(new THREE.BoxGeometry(7, 3.6, 8.2), glassMat);
+        windshield.position.set(2, 5.2, 0);
+        windshield.rotation.z = -0.35;
+        g.add(hull, nose, windshield);
+      }
+      g.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
+      return g;
+    };
+
+    const shipDefs: Array<{
+      kind: 'cargo' | 'ferry' | 'fishing' | 'speedboat';
+      mode: 'line' | 'loop';
+      x0: number;
+      z0: number;
+      x1: number;
+      z1: number;
+      cx: number;
+      cz: number;
+      rx: number;
+      rz: number;
+      speed: number;
+      phase: number;
+      bobAmp: number;
+    }> = [
+      // Bay ships & Turkish Vapur ferry
+      { kind: 'ferry', mode: 'line', x0: 210, z0: 2220, x1: 960, z1: 2220, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.14, phase: 0.1, bobAmp: 0.55 },
+      { kind: 'fishing', mode: 'line', x0: 1320, z0: 2420, x1: 2180, z1: 2420, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.18, phase: 0.5, bobAmp: 0.7 },
+      { kind: 'speedboat', mode: 'line', x0: 140, z0: 2430, x1: 940, z1: 2380, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.34, phase: 0.3, bobAmp: 0.45 },
+      // Outer surrounding ocean cargo ships, ferries, fishing boats
+      { kind: 'cargo', mode: 'line', x0: -520, z0: 900, x1: -520, z1: 5600, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.045, phase: 0.15, bobAmp: 0.65 },
+      { kind: 'cargo', mode: 'line', x0: 6950, z0: 5700, x1: 6950, z1: 1100, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.05, phase: 0.65, bobAmp: 0.65 },
+      { kind: 'ferry', mode: 'line', x0: 900, z0: 6920, x1: 5700, z1: 6920, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.075, phase: 0.25, bobAmp: 0.6 },
+      { kind: 'cargo', mode: 'line', x0: 5600, z0: -560, x1: 1000, z1: -560, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.052, phase: 0.4, bobAmp: 0.6 },
+      { kind: 'fishing', mode: 'loop', x0: 0, z0: 0, x1: 0, z1: 0, cx: -320, cz: 2310, rx: 140, rz: 280, speed: 0.26, phase: 0.2, bobAmp: 0.75 },
+      { kind: 'speedboat', mode: 'loop', x0: 0, z0: 0, x1: 0, z1: 0, cx: 6760, cz: 4250, rx: 110, rz: 260, speed: 0.48, phase: 1.4, bobAmp: 0.5 },
+      { kind: 'fishing', mode: 'loop', x0: 0, z0: 0, x1: 0, z1: 0, cx: 3400, cz: 6780, rx: 320, rz: 120, speed: 0.22, phase: 2.1, bobAmp: 0.72 },
+    ];
+    for (const def of shipDefs) {
+      const grp = createShipRig(def.kind);
+      grp.position.set(def.mode === 'line' ? def.x0 : def.cx + def.rx, -1.2, def.mode === 'line' ? def.z0 : def.cz);
+      this.cityGroup.add(grp);
+      this.seaBoats.push({ group: grp, ...def });
+    }
 
     const bridgeLen = 620;
     const bridgeDeck = new THREE.Mesh(
@@ -662,6 +835,36 @@ export class ThreeWorldController {
     });
     this.cityGroup.add(dashes);
 
+    // Crisp White Zebra Crosswalks at City Intersections
+    const xwalkGeo = new THREE.PlaneGeometry(18, 6);
+    xwalkGeo.rotateX(-Math.PI * 0.5);
+    const xwalkMat = new THREE.MeshBasicMaterial({
+      color: 0xe2e8f0,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    const xwalkTransforms: Array<[number, number, number]> = [];
+    for (const lx of ROAD_LINES_X) {
+      for (const ly of ROAD_LINES_Y) {
+        const off = ROAD_WIDTH * 0.5 + 14;
+        for (let s = -ROAD_WIDTH * 0.36; s <= ROAD_WIDTH * 0.36; s += 16) {
+          xwalkTransforms.push([lx + s, ly - off, Math.PI * 0.5]);
+          xwalkTransforms.push([lx + s, ly + off, Math.PI * 0.5]);
+          xwalkTransforms.push([lx - off, ly + s, 0]);
+          xwalkTransforms.push([lx + off, ly + s, 0]);
+        }
+      }
+    }
+    const xwalks = new THREE.InstancedMesh(xwalkGeo, xwalkMat, xwalkTransforms.length);
+    xwalkTransforms.forEach(([x, z, rot], idx) => {
+      dummy.position.set(x, 1.12, z);
+      dummy.rotation.set(0, rot, 0);
+      dummy.updateMatrix();
+      xwalks.setMatrixAt(idx, dummy.matrix);
+    });
+    this.cityGroup.add(xwalks);
+
     // Rural & Mountain Dirt Road Ribbons
     const trailMat = new THREE.MeshStandardMaterial({ color: 0x715438, roughness: 0.94 });
     for (let i = 0; i < DIRT_ROAD_POINTS.length - 1; i++) {
@@ -693,18 +896,21 @@ export class ThreeWorldController {
       this.cityGroup.add(rail1, rail2, rail3);
     }
 
-    // Industrial Highway linking Airport -> Quarry -> Power Plant -> Yenişehir 2nd City
+    // Industrial Highway linking Airport -> Quarry -> Power Plant -> Yenişehir 2nd City (with sidewalks & center dashes)
+    const indHwySw = new THREE.Mesh(new THREE.PlaneGeometry(swW, 4390), swMat);
+    indHwySw.rotation.x = -Math.PI * 0.5;
+    indHwySw.position.set(4660, 0.25, 3310);
     const indHwy = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH, 4390), roadMat);
     indHwy.rotation.x = -Math.PI * 0.5;
-    indHwy.position.set(4660, 0.42, 3310);
+    indHwy.position.set(4660, 0.44, 3310);
     indHwy.receiveShadow = true;
     const airportEastConn = new THREE.Mesh(new THREE.PlaneGeometry(710, ROAD_WIDTH), roadMat);
     airportEastConn.rotation.x = -Math.PI * 0.5;
-    airportEastConn.position.set(4375, 0.42, 1180);
+    airportEastConn.position.set(4375, 0.44, 1180);
     const concreteEastConn = new THREE.Mesh(new THREE.PlaneGeometry(1880, 116), roadMat);
     concreteEastConn.rotation.x = -Math.PI * 0.5;
-    concreteEastConn.position.set(3790, 0.41, 2280);
-    this.cityGroup.add(indHwy, airportEastConn, concreteEastConn);
+    concreteEastConn.position.set(3790, 0.43, 2280);
+    this.cityGroup.add(indHwySw, indHwy, airportEastConn, concreteEastConn);
 
     // 2nd City (Yenişehir Sanayi & Liman) Paved Roads & Sidewalks
     for (const ry of YENISEHIR_ROAD_Y) {
@@ -731,6 +937,30 @@ export class ThreeWorldController {
       rd.receiveShadow = true;
       this.cityGroup.add(sw, rd);
     }
+
+    // Highway & Yenişehir Dashed Centerlines
+    const hwyDashes: Array<[number, number, number]> = [];
+    for (let y = 1200; y <= 5420; y += 72) hwyDashes.push([4660, y, Math.PI * 0.5]);
+    for (let x = 4060; x <= 4660; x += 72) hwyDashes.push([x, 1180, 0]);
+    for (let x = 2900; x <= 4680; x += 72) hwyDashes.push([x, 2280, 0]);
+    for (const ry of YENISEHIR_ROAD_Y) {
+      for (let x = YENISEHIR_BOUNDS.xMin + 50; x < YENISEHIR_BOUNDS.xMax - 40; x += 72) {
+        hwyDashes.push([x, ry, 0]);
+      }
+    }
+    for (const rx of YENISEHIR_ROAD_X) {
+      for (let y = YENISEHIR_BOUNDS.yMin + 50; y < YENISEHIR_BOUNDS.yMax - 40; y += 72) {
+        hwyDashes.push([rx, y, Math.PI * 0.5]);
+      }
+    }
+    const hwyDashMesh = new THREE.InstancedMesh(dashGeo, dashMat, hwyDashes.length);
+    hwyDashes.forEach(([x, z, rot], idx) => {
+      dummy.position.set(x, 0.96, z);
+      dummy.rotation.set(0, rot, 0);
+      dummy.updateMatrix();
+      hwyDashMesh.setMatrixAt(idx, dummy.matrix);
+    });
+    this.cityGroup.add(hwyDashMesh);
 
     // Toprak ve Agrega Ocağı Soil/Gravel Mounds
     const moundMat = new THREE.MeshStandardMaterial({ color: 0x7c4d25, roughness: 0.96 });
@@ -795,55 +1025,69 @@ export class ThreeWorldController {
     belugaRing.position.set(5560, 0.9, 5140);
     this.cityGroup.add(belugaPad, belugaRing);
 
-    // Yenişehir Agricultural Fields (Golden Wheat & Green Crop Furrows)
-    const wheatMat = new THREE.MeshStandardMaterial({
-      color: 0xd4a017,
-      roughness: 0.94,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const wheatStripeMat = new THREE.MeshStandardMaterial({
-      color: 0xb4820f,
-      roughness: 0.96,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    const cropMat = new THREE.MeshStandardMaterial({
-      color: 0x2e6f32,
-      roughness: 0.92,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const cropStripeMat = new THREE.MeshStandardMaterial({
-      color: 0x4b3b28,
-      roughness: 0.97,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    for (const f of YENISEHIR_FIELDS) {
+    // Step-by-Step Interactive Agricultural Fields (Yenişehir 4 plots + Battal's Rural Farm plot)
+    const fieldPlots: Array<{ id: string; x: number; y: number; w: number; h: number; initPhase: 'idle' | 'plowed' | 'sown' | 'ready' }> = [
+      ...YENISEHIR_FIELDS.map((f, idx) => ({
+        id: `yeni_${idx}`,
+        x: f.x,
+        y: f.y,
+        w: f.w,
+        h: f.h,
+        initPhase: (idx === 0 ? 'ready' : idx === 2 ? 'plowed' : idx === 3 ? 'sown' : 'idle') as 'idle' | 'plowed' | 'sown' | 'ready',
+      })),
+      { id: 'rural_farm', x: 1500, y: 2840, w: 380, h: 250, initPhase: 'idle' },
+    ];
+    for (const f of fieldPlots) {
       const fcx = f.x + f.w * 0.5;
       const fcz = f.y + f.h * 0.5;
       const fh = getTerrainHeight(fcx, fcz);
-      const base = new THREE.Mesh(
-        new THREE.PlaneGeometry(f.w, f.h),
-        f.crop === 'wheat' ? wheatMat : cropMat
-      );
+      const baseMat = new THREE.MeshStandardMaterial({
+        color: f.initPhase === 'ready' ? 0xc2931e : f.initPhase === 'sown' ? 0x2e6f32 : f.initPhase === 'plowed' ? 0x4b3322 : 0x7c6244,
+        roughness: 0.94,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const stripeMat = new THREE.MeshStandardMaterial({
+        color: f.initPhase === 'ready' ? 0xe5b82e : f.initPhase === 'sown' ? 0x4ade80 : f.initPhase === 'plowed' ? 0x352216 : 0x624d34,
+        roughness: 0.96,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      const base = new THREE.Mesh(new THREE.PlaneGeometry(f.w, f.h), baseMat);
       base.rotation.x = -Math.PI * 0.5;
       base.position.set(fcx, fh + 0.5, fcz);
       base.receiveShadow = true;
       this.cityGroup.add(base);
-      const stripeGeo = new THREE.PlaneGeometry(f.w - 24, 12);
-      const sMat = f.crop === 'wheat' ? wheatStripeMat : cropStripeMat;
-      for (let sy = f.y + 32; sy < f.y + f.h - 20; sy += 44) {
-        const stripe = new THREE.Mesh(stripeGeo, sMat);
+
+      const stripeGeo = new THREE.PlaneGeometry(f.w - 24, 14);
+      for (let sy = f.y + 30; sy < f.y + f.h - 20; sy += 38) {
+        const stripe = new THREE.Mesh(stripeGeo, stripeMat);
         stripe.rotation.x = -Math.PI * 0.5;
         stripe.position.set(fcx, fh + 0.85, sy);
         this.cityGroup.add(stripe);
       }
+
+      // 3D golden wheat stalks shown when field phase is 'ready'
+      const cropGroup = new THREE.Group();
+      const wheatRowMat = new THREE.MeshStandardMaterial({ color: 0xdfb128, roughness: 0.9 });
+      for (let sy = f.y + 32; sy < f.y + f.h - 24; sy += 46) {
+        const row = new THREE.Mesh(new THREE.BoxGeometry(f.w - 36, 7.2, 10), wheatRowMat);
+        row.position.set(fcx, fh + 4.0, sy);
+        row.castShadow = false;
+        row.receiveShadow = true;
+        cropGroup.add(row);
+      }
+      cropGroup.visible = f.initPhase === 'ready';
+      this.cityGroup.add(cropGroup);
+
+      this.fieldVisuals.set(f.id, {
+        baseMat,
+        stripeMat,
+        cropGroup,
+        lastPhase: f.initPhase,
+      });
     }
 
     // Sacred Landmark: Kasaba Şehitliği (Memorial Monument, Turkish Flag, Marble Gravestones, Cypress Trees)
@@ -1551,6 +1795,59 @@ export class ThreeWorldController {
 
       this.updateAtmosphere(state, dt);
       this.waterMesh.position.y = -0.8 + Math.sin(state.timeSec * 1.6) * 0.2;
+      if (this.oceanMesh) {
+        this.oceanMesh.position.y = -1.65 + Math.sin(state.timeSec * 1.2 + 0.6) * 0.22;
+      }
+
+      // Animate Ships & Boats on Bay and Outer Sea
+      for (const b of this.seaBoats) {
+        if (b.mode === 'line') {
+          const ping = (Math.sin(state.timeSec * b.speed + b.phase * 6.283) + 1) * 0.5;
+          const bx = b.x0 + (b.x1 - b.x0) * ping;
+          const bz = b.z0 + (b.z1 - b.z0) * ping;
+          const dirSign = Math.cos(state.timeSec * b.speed + b.phase * 6.283) >= 0 ? 1 : -1;
+          const ang = Math.atan2((b.z1 - b.z0) * dirSign, (b.x1 - b.x0) * dirSign);
+          b.group.position.set(bx, -1.2 + Math.sin(state.timeSec * 1.9 + b.phase * 5) * b.bobAmp, bz);
+          b.group.rotation.y = -ang;
+          b.group.rotation.x = Math.sin(state.timeSec * 1.5 + b.phase * 4) * 0.025;
+        } else {
+          const a = state.timeSec * b.speed + b.phase;
+          const bx = b.cx + Math.cos(a) * b.rx;
+          const bz = b.cz + Math.sin(a) * b.rz;
+          const dx = -Math.sin(a) * b.rx;
+          const dz = Math.cos(a) * b.rz;
+          b.group.position.set(bx, -1.2 + Math.sin(state.timeSec * 2.1 + b.phase) * b.bobAmp, bz);
+          b.group.rotation.y = -Math.atan2(dz, dx);
+          b.group.rotation.x = Math.cos(state.timeSec * 1.7 + b.phase) * 0.03;
+        }
+      }
+
+      // Live Step-by-Step Agricultural Field Visual Updates
+      if (state.fieldStates) {
+        for (const fs of state.fieldStates) {
+          const fv = this.fieldVisuals.get(fs.id);
+          if (!fv || fv.lastPhase === fs.phase) continue;
+          fv.lastPhase = fs.phase;
+          if (fs.phase === 'idle') {
+            fv.baseMat.color.setHex(0x7c6244);
+            fv.stripeMat.color.setHex(0x624d34);
+            fv.cropGroup.visible = false;
+          } else if (fs.phase === 'plowed') {
+            fv.baseMat.color.setHex(0x4b3322);
+            fv.stripeMat.color.setHex(0x352216);
+            fv.cropGroup.visible = false;
+          } else if (fs.phase === 'sown') {
+            fv.baseMat.color.setHex(0x2e6f32);
+            fv.stripeMat.color.setHex(0x4ade80);
+            fv.cropGroup.visible = false;
+          } else {
+            fv.baseMat.color.setHex(0xc2931e);
+            fv.stripeMat.color.setHex(0xe5b82e);
+            fv.cropGroup.visible = true;
+          }
+        }
+      }
+
       for (const dish of this.radarDishes) {
         dish.rotation.y += dt * 1.3;
       }
@@ -1580,12 +1877,34 @@ export class ThreeWorldController {
           this.dynamicGroup.add(rig.group);
         }
         const rig = entry.rig;
-        const groundY = v.isAircraft && v.z > 2 ? 0 : getTerrainHeight(v.x, v.y);
+        let groundY = 0;
+        let slopePitch = 0;
+        let slopeRoll = 0;
+        if (!(v.isAircraft && v.z > 2)) {
+          const ch = getTerrainHeight(v.x, v.y);
+          const fwdX = Math.cos(v.angle);
+          const fwdZ = Math.sin(v.angle);
+          const rX = -fwdZ;
+          const rZ = fwdX;
+          const hF = getTerrainHeight(v.x + fwdX * 16, v.y + fwdZ * 16);
+          const hB = getTerrainHeight(v.x - fwdX * 16, v.y - fwdZ * 16);
+          const hL = getTerrainHeight(v.x + rX * 9, v.y + rZ * 9);
+          const hR = getTerrainHeight(v.x - rX * 9, v.y - rZ * 9);
+          const maxCorner = Math.max(ch, hF, hB, hL, hR);
+          const avgCorner = (ch + hF + hB + hL + hR) * 0.2;
+          // Lift slightly on steep ridges so coarse terrain triangles never bury or hide the car
+          groundY = Math.max(ch + 0.35, avgCorner + 0.65, maxCorner * 0.45 + ch * 0.55);
+          const slope = getTerrainSlope(v.x, v.y);
+          const along = slope.gx * fwdX + slope.gy * fwdZ;
+          const across = slope.gx * rX + slope.gy * rZ;
+          slopePitch = Math.max(-0.42, Math.min(0.42, Math.atan(along)));
+          slopeRoll = Math.max(-0.35, Math.min(0.35, -Math.atan(across)));
+        }
         rig.group.position.set(v.x, groundY + (v.z || 0), v.y);
         rig.group.rotation.order = 'YXZ';
         rig.group.rotation.y = -v.angle;
-        rig.group.rotation.x = v.roll || 0;
-        rig.group.rotation.z = v.pitch || 0;
+        rig.group.rotation.x = (v.roll || 0) + slopeRoll;
+        rig.group.rotation.z = (v.pitch || 0) + slopePitch;
 
         // Smooth, subtle suspension feel (no harsh vibration)
         const isFarmRig =
@@ -1988,11 +2307,18 @@ export class ThreeWorldController {
       const desiredCamX = state.player.x - Math.cos(state.cameraYaw) * horizDist + shakeX;
       const desiredCamZ = state.player.y - Math.sin(state.cameraYaw) * horizDist;
 
-      _camTarget.set(
-        desiredCamX,
-        Math.max(getTerrainHeight(desiredCamX, desiredCamZ) + 8, camY + shakeY),
-        desiredCamZ
-      );
+      // Sample intermediate terrain heights along camera-to-player ray so hills/dağ/kaya NEVER block/hide the vehicle
+      let maxRayGround = getTerrainHeight(desiredCamX, desiredCamZ);
+      for (let i = 1; i <= 4; i++) {
+        const t = i * 0.2;
+        const sx = state.player.x + (desiredCamX - state.player.x) * t;
+        const sz = state.player.y + (desiredCamZ - state.player.y) * t;
+        const sh = getTerrainHeight(sx, sz);
+        if (sh > maxRayGround) maxRayGround = sh;
+      }
+      const safeCamY = Math.max(maxRayGround + 16, camY + shakeY);
+
+      _camTarget.set(desiredCamX, safeCamY, desiredCamZ);
       _lookTarget.set(state.player.x, targetY, state.player.y);
 
       const damp = 1 - Math.exp(-12 * dt);

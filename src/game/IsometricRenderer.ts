@@ -35,6 +35,7 @@ import type {
   CharacterAppearanceSpec,
   CityBuilding,
   FarmAnimal,
+  FieldPlotState,
   GraphicsQuality,
   InteriorDefinition,
   InteriorNpc,
@@ -73,6 +74,7 @@ export interface RenderState {
   pedestrians: NpcPedestrian[];
   workplaceNpcs?: WorkplaceNpc[];
   farmAnimals?: FarmAnimal[];
+  fieldStates?: FieldPlotState[];
   tracers?: ProjectileTracer[];
   particles?: WorldParticle[];
   remoteMembers: Array<
@@ -142,7 +144,7 @@ export function renderIsometricWorld(
   ctx.save();
   ctx.translate(offsetX, offsetY);
 
-  drawGroundAndRoads(ctx, state.quality, state.timeSec);
+  drawGroundAndRoads(ctx, state.quality, state.timeSec, state.fieldStates);
   drawInteractiveZones(
     ctx,
     state.activeMissionStep,
@@ -622,8 +624,12 @@ function drawTopDownPerson(
 function drawGroundAndRoads(
   ctx: CanvasRenderingContext2D,
   quality: GraphicsQuality,
-  timeSec: number
+  timeSec: number,
+  fieldStates?: FieldPlotState[]
 ) {
+  // Expansive Surrounding Sea (eliminates dark void outside the island)
+  drawIsoQuad(ctx, -3200, -3200, WORLD_SIZE + 6400, WORLD_SIZE + 6400, '#0A3E63');
+  drawIsoQuad(ctx, -28, -28, WORLD_SIZE + 56, WORLD_SIZE + 56, '#948063');
   drawIsoQuad(ctx, 0, 0, WORLD_SIZE, WORLD_SIZE, '#1D2B22');
   drawIsoQuad(ctx, 80, 120, 2360, 1950, '#151B26');
   drawIsoQuad(ctx, 1365, 1170, 240, 260, '#22472B'); // Şehir Parkı
@@ -721,6 +727,27 @@ function drawGroundAndRoads(
     }
   }
 
+  // Animated Boats & Ferries in the Bay and Surrounding Sea
+  const drawBoat2D = (wx: number, wy: number, size: number, hullColor: string, deckColor: string) => {
+    const bp = worldToIso(wx, wy);
+    ctx.save();
+    ctx.translate(bp.ix, bp.iy);
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.beginPath();
+    ctx.ellipse(-size * 0.55, 2, size * 0.7, size * 0.25, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = hullColor;
+    ctx.fillRect(-size * 0.5, -size * 0.22, size, size * 0.44);
+    ctx.fillStyle = deckColor;
+    ctx.fillRect(-size * 0.28, -size * 0.36, size * 0.56, size * 0.28);
+    ctx.restore();
+  };
+  drawBoat2D(580 + Math.sin(timeSec * 0.22) * 310, 2220, 42, '#F1F5F9', '#0369A1');
+  drawBoat2D(1750 + Math.cos(timeSec * 0.26) * 360, 2420, 24, '#1E40AF', '#F8FAFC');
+  drawBoat2D(-380, 3200 + Math.sin(timeSec * 0.12) * 1800, 62, '#1E293B', '#DC2626');
+  drawBoat2D(6780, 3400 + Math.cos(timeSec * 0.11) * 1700, 62, '#1E293B', '#D97706');
+  drawBoat2D(3200 + Math.sin(timeSec * 0.14) * 1800, 6820, 48, '#F1F5F9', '#F59E0B');
+
   drawIsoQuad(
     ctx,
     BAY_BOUNDS.bridgeX - BAY_BOUNDS.bridgeHalfW,
@@ -803,9 +830,34 @@ function drawGroundAndRoads(
     drawIsoQuad(ctx, rx - half, YENISEHIR_BOUNDS.yMin, ROAD_WIDTH, YENISEHIR_BOUNDS.yMax - YENISEHIR_BOUNDS.yMin, '#12161F');
   }
 
-  // Yenişehir Agricultural Crop Fields
-  for (const f of YENISEHIR_FIELDS) {
-    drawIsoQuad(ctx, f.x, f.y, f.w, f.h, f.crop === 'wheat' ? '#CA9A17' : '#2D6A32');
+  // Step-by-Step Interactive Agricultural Crop Fields (Yenişehir + Battal Rural Farm)
+  const plotList = [
+    ...YENISEHIR_FIELDS.map((f, idx) => ({ id: `yeni_${idx}`, ...f })),
+    { id: 'rural_farm', x: 1500, y: 2840, w: 380, h: 250, crop: 'wheat' as const },
+  ];
+  for (const f of plotList) {
+    const fs = fieldStates?.find((s) => s.id === f.id);
+    const phase = fs?.phase ?? (f.id === 'yeni_0' ? 'ready' : f.id === 'yeni_2' ? 'plowed' : f.id === 'yeni_3' ? 'sown' : 'idle');
+    const bg =
+      phase === 'ready'
+        ? '#CA9A17'
+        : phase === 'sown'
+          ? '#2D6A32'
+          : phase === 'plowed'
+            ? '#4B3322'
+            : '#7C6244';
+    const stripe =
+      phase === 'ready'
+        ? '#FACC15'
+        : phase === 'sown'
+          ? '#4ADE80'
+          : phase === 'plowed'
+            ? '#2E1E14'
+            : '#624D34';
+    drawIsoQuad(ctx, f.x, f.y, f.w, f.h, bg);
+    for (let sy = f.y + 28; sy < f.y + f.h - 20; sy += 42) {
+      drawIsoQuad(ctx, f.x + 16, sy, f.w - 32, 10, stripe);
+    }
   }
 
   // Sacred Landmark: Kasaba Şehitliği Courtyard, Gravestones & Turkish Flag

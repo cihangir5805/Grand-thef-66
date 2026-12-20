@@ -118,6 +118,15 @@ export type HairStyle =
   | 'slick'
   | 'flatcap';
 
+export type FieldPhase = 'idle' | 'plowed' | 'sown' | 'ready';
+
+export interface FieldPlotState {
+  id: string;
+  phase: FieldPhase;
+  progress: number;
+  ripenTimer: number;
+}
+
 export type ProductId =
   | 'ekmek'
   | 'sut'
