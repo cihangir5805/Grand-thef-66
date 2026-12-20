@@ -283,6 +283,31 @@ class SoundEngine {
     });
   }
 
+  public playTrainHorn() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Deep twin-chord locomotive air horn (F#3 + A#3 + D#4)
+    [185, 233, 311].forEach((freq) => {
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(680, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.065, now + 0.08);
+      gain.gain.setValueAtTime(0.06, now + 0.65);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 1.05);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.08);
+    });
+  }
+
   public playCashReward() {
     const ctx = this.getContext();
     if (!ctx) return;

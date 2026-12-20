@@ -81,18 +81,20 @@ export function MissionWorkModal({
   onClose,
 }: MissionWorkModalProps) {
   const [doneSteps, setDoneSteps] = useState<boolean[]>([false, false, false]);
-  const [calibrationValue, setCalibrationValue] = useState(50);
+  const [calibrationValue, setCalibrationValue] = useState(35);
+  const [targetCode] = useState(() => String(1000 + Math.floor(Math.random() * 8999)));
+  const [enteredCode, setEnteredCode] = useState('');
 
   const tasks =
     workType === 'none'
-      ? ['Hazırlık yap', 'İşlemi uygula', 'Teslim onayı ver']
+      ? ['Bilgisayarı aç ve iş emrini yükle', 'İşlemi sırayla uygula', 'Sistem kaydını doğrula']
       : WORK_STEPS_BY_TYPE[workType];
 
   const completedCount = doneSteps.filter(Boolean).length;
-  const calibrationRequired =
-    workType === 'engine_tune' || workType === 'concrete_mix' || workType === 'boiler_inspect';
-  const calibrationValid = !calibrationRequired || (calibrationValue >= 65 && calibrationValue <= 85);
-  const allDone = completedCount === tasks.length && calibrationValid;
+  const calibrationRequired = workType !== 'none';
+  const calibrationValid = !calibrationRequired || (calibrationValue >= 70 && calibrationValue <= 82);
+  const codeValid = enteredCode.trim() === targetCode;
+  const allDone = completedCount === tasks.length && calibrationValid && codeValid;
 
   const renderIcon = () => {
     switch (workType) {
@@ -119,14 +121,14 @@ export function MissionWorkModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4">
-      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700 bg-[#11161F] p-5 text-slate-100 shadow-2xl space-y-4">
+      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-700 bg-[#11161F] p-5 text-slate-100 shadow-2xl space-y-4">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div className="flex items-center gap-3">
             {renderIcon()}
             <div>
               <h3 className="text-base font-bold text-white">{workTitle}</h3>
               <p className="text-xs text-slate-400">
-                Her iş adımını sırayla tamamla ({completedCount}/{tasks.length})
+                PC Terminali • Adım {completedCount}/{tasks.length} • Kalibrasyon & Onay Kodu Gerekli
               </p>
             </div>
           </div>
@@ -139,7 +141,7 @@ export function MissionWorkModal({
           </button>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="space-y-2">
           {tasks.map((taskLabel, idx) => {
             const isDone = doneSteps[idx];
             const isUnlocked = idx === 0 || doneSteps[idx - 1];
@@ -152,7 +154,7 @@ export function MissionWorkModal({
                   soundEngine.playToolWork();
                   setDoneSteps((prev) => prev.map((v, i) => (i === idx ? true : v)));
                 }}
-                className={`w-full flex items-center justify-between rounded-xl border px-3.5 py-3 text-left text-xs sm:text-sm transition ${
+                className={`w-full flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-xs sm:text-sm transition ${
                   isDone
                     ? 'border-emerald-500/40 bg-emerald-950/35 text-emerald-200'
                     : isUnlocked
@@ -176,14 +178,14 @@ export function MissionWorkModal({
         </div>
 
         {calibrationRequired && (
-          <div className="rounded-xl border border-slate-700 bg-[#0D1118] p-3.5 space-y-2">
+          <div className="rounded-xl border border-slate-700 bg-[#0D1118] p-3 space-y-2">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-300">
                 {workType === 'concrete_mix'
-                  ? 'Harç Kıvam Ayarı (Hedef: %65 - %85)'
+                  ? 'Harç Kıvam Ayarı (Hedef: %70 - %82)'
                   : workType === 'boiler_inspect'
-                    ? 'Kombi Basınç Dengesi (Hedef: 65 - 85)'
-                    : 'Motor Devir Senkronizasyonu (Hedef: 65 - 85)'}
+                    ? 'Kombi Basınç Dengesi (Hedef: 70 - 82)'
+                    : 'PC Sistem Kalibrasyonu (Hedef: 70 - 82)'}
               </span>
               <span
                 className={`font-mono font-bold ${
@@ -204,6 +206,30 @@ export function MissionWorkModal({
           </div>
         )}
 
+        <div className="rounded-xl border border-sky-500/35 bg-[#0B121D] p-3 space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-sky-300">
+              Bilgisayar Doğrulama Kodu
+            </span>
+            <span className="rounded bg-sky-500/20 px-2 py-0.5 font-mono text-sm font-black tracking-widest text-sky-200">
+              {targetCode}
+            </span>
+          </div>
+          <input
+            type="text"
+            inputMode="numeric"
+            maxLength={4}
+            value={enteredCode}
+            onChange={(e) => setEnteredCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+            placeholder="Yukarıdaki 4 haneli kodu gir"
+            className={`w-full rounded-lg border bg-[#070B12] px-3 py-2 text-center font-mono text-base font-bold tracking-widest outline-none ${
+              codeValid
+                ? 'border-emerald-500/70 text-emerald-300'
+                : 'border-slate-700 text-white focus:border-sky-400'
+            }`}
+          />
+        </div>
+
         <button
           type="button"
           disabled={!allDone}
@@ -214,10 +240,12 @@ export function MissionWorkModal({
           className="w-full min-h-[46px] rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm disabled:opacity-35 hover:bg-emerald-400"
         >
           {allDone
-            ? 'İşi Tamamla ve Devam Et'
-            : calibrationRequired && !calibrationValid
-              ? 'Önce Kalibrasyonu Yeşil Aralığa Getir'
-              : 'Önce Tüm İş Adımlarını Yap'}
+            ? 'PC Kaydını Onayla ve Devam Et'
+            : completedCount < tasks.length
+              ? 'Önce Tüm İş Adımlarını Tamamla'
+              : !calibrationValid
+                ? 'Kalibrasyonu 70 - 82 Aralığına Getir'
+                : 'Doğrulama Kodunu Doğru Gir'}
         </button>
       </div>
     </div>

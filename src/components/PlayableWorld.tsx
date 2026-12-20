@@ -16,6 +16,8 @@ import {
   RefreshCw,
   ShoppingBasket,
   Store,
+  TrainFront,
+  Volume2,
   Wrench,
   X,
 } from 'lucide-react';
@@ -23,6 +25,8 @@ import {
   AIRPORT_RUNWAY,
   CITY_BUILDINGS,
   CITY_LOCATIONS,
+  DEALERSHIP_FRONT_ZONE,
+  DEALERSHIP_SPAWN_SPOT,
   ROAD_LINES_X,
   ROAD_LINES_Y,
   WORLD_SIZE,
@@ -39,6 +43,7 @@ import {
   AIRPORT_RUNWAY_CROSS,
   BAY_BOUNDS,
   DIRT_ROAD_POINTS,
+  HARBOR_BOUNDS,
   POWER_PLANT_BOUNDS,
   QUARRY_BOUNDS,
   SEHITLIK_BOUNDS,
@@ -51,6 +56,19 @@ import {
   getTerrainSlope,
   getTerrainSurface,
 } from '../game/terrain';
+import {
+  TRAIN_MAX_SPEED,
+  TRAIN_REWARD_CASH,
+  TRAIN_REWARD_RESPECT,
+  TRAIN_STATIONS,
+  TRAIN_TRACK_SAMPLES,
+  TrainState,
+  createInitialTrainState,
+  getCircularTrackDistance,
+  getNextStation,
+  syncTrainPose,
+  wrapTrackS,
+} from '../game/trainSystem';
 import { INTERIORS, resolveInteriorCollisions } from '../game/interiors';
 import {
   isoVectorToWorld,
@@ -248,6 +266,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     weatherTimer: number;
     autoWeather: Exclude<WeatherMode, 'auto'>;
     vehicles: WorldVehicle[];
+    train: TrainState;
     pedestrians: NpcPedestrian[];
     workplaceNpcs: WorkplaceNpc[];
     farmAnimals: FarmAnimal[];
@@ -285,6 +304,9 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     lastSyncY: number;
     lastSyncZ: number;
     lastSyncVehicle: boolean;
+    comboStep: number;
+    lastComboMs: number;
+    hitstopTimer: number;
   }>({
     player: {
       x: spawn.spawnX,
@@ -316,6 +338,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     weatherTimer: 0,
     autoWeather: 'gunesli',
     vehicles: createInitialVehicles(profile.selectedVehicle, initialCustomColor),
+    train: createInitialTrainState(),
     pedestrians: createInitialPedestrians(),
     workplaceNpcs: createWorkplaceNpcs(),
     farmAnimals: createFarmAnimals(),
@@ -324,7 +347,6 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
       { id: 'yeni_1', phase: 'idle', progress: 0, ripenTimer: 0 },
       { id: 'yeni_2', phase: 'plowed', progress: 0, ripenTimer: 0 },
       { id: 'yeni_3', phase: 'sown', progress: 0, ripenTimer: 6 },
-      { id: 'rural_farm', phase: 'idle', progress: 0, ripenTimer: 0 },
     ],
     tracers: [],
     particles: [],
@@ -351,6 +373,9 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     lastSyncY: spawn.spawnY,
     lastSyncZ: 0,
     lastSyncVehicle: false,
+    comboStep: 0,
+    lastComboMs: 0,
+    hitstopTimer: 0,
   });
 
   // Shopping basket inside supermarkets
@@ -379,6 +404,13 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
   const [nearVehicle, setNearVehicle] = useState<WorldVehicle | null>(null);
   const [isInVehicleUI, setIsInVehicleUI] = useState(false);
   const [isInAircraftUI, setIsInAircraftUI] = useState(false);
+  const [inTrainUI, setInTrainUI] = useState(false);
+  const [nearTrainUI, setNearTrainUI] = useState(false);
+  const [trainHud, setTrainHud] = useState<{
+    speedKmh: number;
+    nextStation: string;
+    distM: number;
+  } | null>(null);
   const [nearMissionStep, setNearMissionStep] = useState(false);
   const [nearLocation, setNearLocation] = useState<InteractiveLocation | null>(null);
   const [nearWorkplaceNpc, setNearWorkplaceNpc] = useState<WorkplaceNpc | null>(null);
@@ -628,10 +660,139 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     soundEngine.playJump();
   };
 
+  const clearDealershipFrontage = (excludeId = 'veh_player_main') => {
+    const w = worldRef.current;
+    let slot = 0;
+    for (const v of w.vehicles) {
+      if (v.id === excludeId || v.isAircraft) continue;
+      if (
+        v.x >= DEALERSHIP_FRONT_ZONE.xMin &&
+        v.x <= DEALERSHIP_FRONT_ZONE.xMax &&
+        v.y >= DEALERSHIP_FRONT_ZONE.yMin &&
+        v.y <= DEALERSHIP_FRONT_ZONE.yMax
+      ) {
+        const destX = 1410 - (slot % 3) * 85;
+        const destY = 1040 + Math.floor(slot / 3) * 78;
+        v.x = destX;
+        v.y = destY;
+        v.z = 0;
+        v.speed = 0;
+        v.occupiedByPlayer = false;
+        if (v.isTraffic) {
+          v.x = Math.max(820, v.x - 420);
+        }
+        slot++;
+      }
+    }
+  };
+
+  const handleDealershipPurchase = (vehicleId: VehicleId, price: number) => {
+    onPurchaseVehicle?.(vehicleId, price);
+    const w = worldRef.current;
+    const def = getVehicleById(vehicleId);
+    const customColor = profile.vehicleCustomizations?.[vehicleId]?.color;
+    const isCarOrSuv = def.vehicleClass === 'car' || def.vehicleClass === 'suv';
+    const customBodyKit = isCarOrSuv ? (profile.vehicleCustomizations?.[vehicleId]?.bodyKit ?? 0) : 0;
+
+    clearDealershipFrontage('veh_player_main');
+    const mainVeh = w.vehicles.find((v) => v.id === 'veh_player_main');
+    if (mainVeh) {
+      mainVeh.type = vehicleId;
+      mainVeh.color = customColor || def.colorPrimary;
+      mainVeh.bodyKit = customBodyKit;
+      mainVeh.x = DEALERSHIP_SPAWN_SPOT.x;
+      mainVeh.y = DEALERSHIP_SPAWN_SPOT.y;
+      mainVeh.z = 0;
+      mainVeh.angle = DEALERSHIP_SPAWN_SPOT.angle;
+      mainVeh.speed = 0;
+      mainVeh.health = 100;
+      mainVeh.occupiedByPlayer = false;
+      mainVeh.isTraffic = false;
+    }
+    soundEngine.playCarDoor();
+    showToast(`${def.name} satın alındı ve Oto Galeri önüne bırakıldı!`);
+  };
+
+  const handleToggleTrain = () => {
+    const w = worldRef.current;
+    const p = w.player;
+    if (w.activeInteriorId) return;
+
+    if (w.train.occupiedByPlayer) {
+      w.train.occupiedByPlayer = false;
+      w.train.speed = 0;
+      const exitX = w.train.x + Math.cos(w.train.angle + Math.PI * 0.5) * 44;
+      const exitY = w.train.y + Math.sin(w.train.angle + Math.PI * 0.5) * 44;
+      const safe = resolveBuildingCollisions(exitX, exitY, 14);
+      p.x = safe.x;
+      p.y = safe.y;
+      p.z = 0;
+      p.vz = 0;
+      p.speed = 0;
+      p.inVehicle = false;
+      p.isAircraft = false;
+      p.vehicleId = null;
+      setInTrainUI(false);
+      setIsInVehicleUI(false);
+      setTrainHud(null);
+      soundEngine.playCarDoor();
+      showToast('Trenden indin.');
+      return;
+    }
+
+    const distToLoco = Math.hypot(w.train.x - p.x, w.train.y - p.y);
+    let nearestStation = null as (typeof TRAIN_STATIONS)[number] | null;
+    for (const st of TRAIN_STATIONS) {
+      if (Math.hypot(st.x - p.x, st.y - p.y) < 165) {
+        nearestStation = st;
+        break;
+      }
+    }
+
+    if (distToLoco < 165 || nearestStation) {
+      // If boarding from another station, summon the train cleanly to that station (no profession needed)
+      if (distToLoco >= 165 && nearestStation) {
+        w.train.s = nearestStation.s;
+        w.train.speed = 0;
+        w.train.lastStationId = nearestStation.id;
+        w.train.nextStationId = getNextStation(nearestStation.id, 1).id;
+        syncTrainPose(w.train);
+      }
+      if (p.vehicleId) {
+        const oldVeh = w.vehicles.find((v) => v.id === p.vehicleId);
+        if (oldVeh) {
+          oldVeh.occupiedByPlayer = false;
+          oldVeh.speed = 0;
+        }
+      }
+      w.train.occupiedByPlayer = true;
+      p.inVehicle = true;
+      p.isAircraft = false;
+      p.vehicleId = null;
+      p.x = w.train.x;
+      p.y = w.train.y;
+      p.z = w.train.z;
+      p.angle = w.train.angle;
+      p.speed = Math.abs(w.train.speed);
+      setIsInVehicleUI(false);
+      setIsInAircraftUI(false);
+      setInTrainUI(true);
+      soundEngine.stopVehicleAudio();
+      soundEngine.playTrainHorn();
+      const nextSt = TRAIN_STATIONS.find((s) => s.id === w.train.nextStationId) ?? TRAIN_STATIONS[1];
+      showToast(`Trene bindin! Meslek gerekmez — ${nextSt.shortName} istasyonuna sür, +${formatTurkishCash(TRAIN_REWARD_CASH)} kazan.`);
+    }
+  };
+
   const handleToggleVehicle = () => {
     const w = worldRef.current;
     const p = w.player;
     if (w.activeInteriorId) return;
+
+    if (w.train.occupiedByPlayer) {
+      handleToggleTrain();
+      return;
+    }
 
     if (p.inVehicle && p.vehicleId) {
       const veh = w.vehicles.find((v) => v.id === p.vehicleId);
@@ -731,6 +892,14 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
       if (bestVeh.isAircraft) {
         showToast('GAZ ile uzun pistte hızlan, ardından YÜKSEL ile havalan!');
       }
+      return;
+    }
+
+    // No regular vehicle nearby — allow boarding the train (no profession required)
+    const distToTrain = Math.hypot(w.train.x - p.x, w.train.y - p.y);
+    const atStation = TRAIN_STATIONS.some((st) => Math.hypot(st.x - p.x, st.y - p.y) < 165);
+    if (distToTrain < 165 || atStation) {
+      handleToggleTrain();
     }
   };
 
@@ -823,13 +992,28 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     if (nowMs - p.lastShotMs < wDef.fireRateMs) return;
 
     if (wDef.isMelee) {
-      if (p.stamina < 10) {
+      if (p.stamina < 8) {
         showToast('Kondisyon düşük, kısa süre soluklan');
         return;
       }
-      p.lastShotMs = nowMs;
-      p.attackTimer = 0.28;
-      p.stamina = Math.max(0, p.stamina - 10);
+      // 3-Hit Combo Flow (Jab -> Hook -> Heavy Finisher)
+      if (nowMs - w.lastComboMs > 950) w.comboStep = 0;
+      w.comboStep = (w.comboStep % 3) + 1;
+      w.lastComboMs = nowMs;
+      const isFinisher = w.comboStep === 3;
+
+      p.lastShotMs = nowMs - (isFinisher ? -60 : 40);
+      p.attackTimer = isFinisher ? 0.34 : 0.24;
+      p.stamina = Math.max(0, p.stamina - (isFinisher ? 12 : 7));
+
+      // Forward physical lunge momentum on punch/bat swing
+      const fx = Math.cos(p.angle);
+      const fy = Math.sin(p.angle);
+      const lungeDist = weaponId === 'sopa' ? (isFinisher ? 16 : 9) : isFinisher ? 14 : 7;
+      const colLunge = resolveBuildingCollisions(p.x + fx * lungeDist, p.y + fy * lungeDist, 14, 0);
+      p.x = colLunge.x;
+      p.y = colLunge.y;
+
       if (weaponId === 'sopa') {
         soundEngine.playBatSwing();
       } else {
@@ -838,32 +1022,51 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
 
       let hitSomeone = false;
       let hitPolice = false;
+      const maxReach = wDef.range * (isFinisher ? 0.88 : 0.72);
       for (const ped of w.pedestrians) {
         const dx = ped.x - p.x;
         const dy = ped.y - p.y;
         const dist = Math.hypot(dx, dy);
-        if (dist <= wDef.range * 0.68 && dist > 0.01) {
-          hitSomeone = true;
-          if (ped.isPolice) hitPolice = true;
-          const force = weaponId === 'sopa' ? 360 : 250;
-          ped.knockVx = (dx / dist) * force;
-          ped.knockVy = (dy / dist) * force;
-          ped.hitTimer = weaponId === 'sopa' ? 0.75 : 0.55;
-          spawnParticleBurst(ped.x, ped.y, 18, 5, '#FBBF24', 55, 2.5, 0.3);
+        if (dist <= maxReach && dist > 0.01) {
+          const dot = (dx / dist) * fx + (dy / dist) * fy;
+          // Directional cone check (or tight grab range right next to player)
+          if (dot >= 0.2 || dist <= 28) {
+            hitSomeone = true;
+            if (ped.isPolice) hitPolice = true;
+            const baseForce = weaponId === 'sopa' ? 420 : 290;
+            const force = isFinisher ? baseForce * 1.48 : baseForce;
+            ped.knockVx = (dx / dist) * force;
+            ped.knockVy = (dy / dist) * force;
+            ped.hitTimer = weaponId === 'sopa' ? (isFinisher ? 1.05 : 0.75) : isFinisher ? 0.9 : 0.55;
+            spawnParticleBurst(
+              ped.x,
+              ped.y,
+              18,
+              isFinisher ? 10 : 6,
+              isFinisher ? '#FB923C' : '#FBBF24',
+              isFinisher ? 95 : 65,
+              isFinisher ? 3.5 : 2.6,
+              0.36
+            );
+          }
         }
+      }
+      if (hitSomeone) {
+        w.hitstopTimer = isFinisher ? 0.05 : 0.025;
+        w.camera.shake = Math.min(0.55, w.camera.shake + (isFinisher ? 0.24 : 0.09));
       }
       for (const veh of w.vehicles) {
         if (veh.id === p.vehicleId) continue;
         if (Math.hypot(veh.x - p.x, veh.y - p.y) <= wDef.range * 0.85) {
-          damageWorldVehicle(veh, wDef.damage * 0.25);
-          spawnParticleBurst(veh.x, veh.y, 14, 5, '#F59E0B', 65, 2.8, 0.3);
+          damageWorldVehicle(veh, wDef.damage * (isFinisher ? 0.4 : 0.25));
+          spawnParticleBurst(veh.x, veh.y, 14, 6, '#F59E0B', 75, 2.8, 0.3);
         }
       }
 
       if (hitPolice) {
         triggerWantedLevel(Math.max(2, p.wantedLevel + 1), 'Polis memuruna müdahale');
       } else if (hitSomeone) {
-        triggerWantedLevel(Math.max(1, p.wantedLevel), 'Sokak kavgası');
+        triggerWantedLevel(Math.max(1, p.wantedLevel), isFinisher ? 'Ağır sokak kavgası' : 'Sokak kavgası');
       }
       return;
     }
@@ -1447,6 +1650,19 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         return;
       }
 
+      if (nearLocation.kind === 'train_station') {
+        handleToggleTrain();
+        return;
+      }
+
+      if (nearLocation.kind === 'harbor') {
+        soundEngine.playCashReward();
+        const hbCash = Math.round(650 * roleDef.rewardMultiplier);
+        onMissionReward(hbCash, 18, `Tez Deniz Limanı & Tuzla denetimi (+${formatTurkishCash(hbCash)})`);
+        showToast(`Tez Deniz Limanı & Tuzla: Tuzlu deniz ve 5 gemilik filo hazır! (+${formatTurkishCash(hbCash)})`);
+        return;
+      }
+
       if (nearLocation.roleOwnerId) {
         if (nearLocation.roleOwnerId === profile.selectedRole) {
           soundEngine.playMissionSuccess();
@@ -1557,20 +1773,30 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
     const customColor = profile.vehicleCustomizations?.[vehicleId]?.color;
     const isCarOrSuv = def.vehicleClass === 'car' || def.vehicleClass === 'suv';
     const customBodyKit = isCarOrSuv ? (profile.vehicleCustomizations?.[vehicleId]?.bodyKit ?? 0) : 0;
+    const fromDealer = buildingModalId === 'oto_galeri';
+    if (fromDealer) {
+      clearDealershipFrontage('veh_player_main');
+    }
     const mainVeh = w.vehicles.find((v) => v.id === 'veh_player_main');
     if (mainVeh) {
       mainVeh.type = vehicleId;
       mainVeh.color = customColor || def.colorPrimary;
       mainVeh.bodyKit = customBodyKit;
-      mainVeh.x = 1320;
-      mainVeh.y = 1860;
+      mainVeh.x = fromDealer ? DEALERSHIP_SPAWN_SPOT.x : 1320;
+      mainVeh.y = fromDealer ? DEALERSHIP_SPAWN_SPOT.y : 1860;
       mainVeh.z = 0;
+      mainVeh.angle = fromDealer ? DEALERSHIP_SPAWN_SPOT.angle : mainVeh.angle;
       mainVeh.speed = 0;
       mainVeh.health = 100;
       mainVeh.occupiedByPlayer = false;
+      mainVeh.isTraffic = false;
     }
     soundEngine.playCarDoor();
-    showToast(`${def.name} Erdem Oto Servis önüne çıkarıldı (%100 Sağlam)`);
+    showToast(
+      fromDealer
+        ? `${def.name} tek başına Oto Galeri önüne çıkarıldı (%100 Sağlam)`
+        : `${def.name} Erdem Oto Servis önüne çıkarıldı (%100 Sağlam)`
+    );
   };
 
   const handleRepairActiveVehicle = (cost: number) => {
@@ -1691,7 +1917,10 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
       } else if (key === 'q') {
         actionsRef.current.handleCycleWeapon();
       } else if (key === ' ') {
-        if (!worldRef.current.player.inVehicle && !worldRef.current.activeInteriorId) {
+        if (worldRef.current.train.occupiedByPlayer) {
+          e.preventDefault();
+          soundEngine.playTrainHorn();
+        } else if (!worldRef.current.player.inVehicle && !worldRef.current.activeInteriorId) {
           e.preventDefault();
           actionsRef.current.handleJump();
         }
@@ -1739,6 +1968,10 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
       const anyPaused = rt.isPaused || rt.modalOpen;
 
       if (!anyPaused) {
+        // Brief tactile hitstop freeze-frame on heavy melee impacts
+        if (w.hitstopTimer > 0) {
+          w.hitstopTimer = Math.max(0, w.hitstopTimer - dt);
+        }
         // Day/Night & Dynamic Weather Clock
         w.timeOfDay = (w.timeOfDay + dt * 0.14) % 24;
         w.weatherTimer += dt;
@@ -1761,7 +1994,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
               fs.phase = 'ready';
               fs.progress = 0;
               fs.ripenTimer = 0;
-              const fLabel = fs.id === 'rural_farm' ? 'Çiftlik Tarlası' : `Tarla ${Number(fs.id.split('_')[1]) + 1}`;
+              const fLabel = `Tarla ${Number(fs.id.split('_')[1]) + 1}`;
               showToast(`${fLabel} olgunlaştı! Biçerdöver ile hasat yapabilirsiniz.`);
             }
           }
@@ -1852,6 +2085,48 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             if (dist > 6) {
               npc.x += (dx / dist) * 42 * dt;
               npc.y += (dy / dist) * 42 * dt;
+            }
+          }
+        } else if (w.train.occupiedByPlayer) {
+          // Drivable Perimeter Train (No profession required — earn money station to station)
+          const tr = w.train;
+          const trainBrake = w.brakePressed || w.keys.has('s') || w.keys.has('arrowdown');
+          if (gas) {
+            tr.speed = Math.min(TRAIN_MAX_SPEED, tr.speed + 210 * dt);
+          } else if (trainBrake) {
+            tr.speed = Math.max(-160, tr.speed - 280 * dt);
+          } else {
+            if (tr.speed > 0) tr.speed = Math.max(0, tr.speed - 78 * dt);
+            else if (tr.speed < 0) tr.speed = Math.min(0, tr.speed + 78 * dt);
+          }
+
+          tr.s = wrapTrackS(tr.s + tr.speed * dt);
+          syncTrainPose(tr);
+          p.x = tr.x;
+          p.y = tr.y;
+          p.z = tr.z;
+          p.angle = tr.angle;
+          p.speed = Math.abs(tr.speed);
+          tr.hornTimer = Math.max(0, tr.hornTimer - dt);
+
+          // Check station arrival reward
+          for (const st of TRAIN_STATIONS) {
+            if (getCircularTrackDistance(tr.s, st.s) < 165 && st.id !== tr.lastStationId) {
+              tr.lastStationId = st.id;
+              const speedSign = tr.speed >= 0 ? 1 : -1;
+              const nextSt = getNextStation(st.id, speedSign);
+              tr.nextStationId = nextSt.id;
+              tr.totalTrips += 1;
+              soundEngine.playCashReward();
+              rt.onMissionReward(
+                TRAIN_REWARD_CASH,
+                TRAIN_REWARD_RESPECT,
+                `Tren seferi: ${st.name} (+${formatTurkishCash(TRAIN_REWARD_CASH)})`
+              );
+              showToast(
+                `${st.shortName} durağına ulaştın! +${formatTurkishCash(TRAIN_REWARD_CASH)} · Sonraki: ${nextSt.shortName}`
+              );
+              break;
             }
           }
         } else if (p.inVehicle && p.vehicleId) {
@@ -2131,8 +2406,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             const onCropField = YENISEHIR_FIELDS.some(
               (f) => p.x >= f.x && p.x <= f.x + f.w && p.y >= f.y && p.y <= f.y + f.h
             );
-            const onRuralField = p.x >= 500 && p.x <= 1550 && p.y >= 2650 && p.y <= 3450;
-            const workingField = onCropField || onRuralField;
+            const workingField = onCropField;
             const tireGrip = handbrake
               ? isFarmHeavy ? 3.8 : 1.75
               : isFarmHeavy && workingField
@@ -2174,9 +2448,9 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
               const yeniIdx = YENISEHIR_FIELDS.findIndex(
                 (f) => p.x >= f.x && p.x <= f.x + f.w && p.y >= f.y && p.y <= f.y + f.h
               );
-              const targetPlotId = yeniIdx >= 0 ? `yeni_${yeniIdx}` : 'rural_farm';
-              const plot = w.fieldStates.find((s) => s.id === targetPlotId);
-              const plotLabel = yeniIdx >= 0 ? `Tarla ${yeniIdx + 1}` : 'Çiftlik Tarlası';
+              const targetPlotId = `yeni_${yeniIdx}`;
+              const plot = yeniIdx >= 0 ? w.fieldStates.find((s) => s.id === targetPlotId) : undefined;
+              const plotLabel = `Tarla ${yeniIdx + 1}`;
               const isSowing = !isHarvester && veh.fieldMode === 'sow';
               if (plot) {
                 if (plot.phase === 'idle' && !isHarvester && !isSowing) {
@@ -2741,10 +3015,17 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
               10,
               0
             );
+            if (colK.hit && Math.hypot(ped.knockVx, ped.knockVy) > 120) {
+              // Wall-slam spark bounce when knocked into a building
+              spawnParticleBurst(colK.x, colK.y, 16, 6, '#F97316', 75, 2.8, 0.28);
+              ped.knockVx *= -0.35;
+              ped.knockVy *= -0.35;
+            } else {
+              ped.knockVx *= Math.pow(0.08, dt);
+              ped.knockVy *= Math.pow(0.08, dt);
+            }
             ped.x = colK.x;
             ped.y = colK.y;
-            ped.knockVx *= Math.pow(0.03, dt);
-            ped.knockVy *= Math.pow(0.03, dt);
             continue;
           }
 
@@ -2902,6 +3183,12 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         }
       }
 
+      const isNearTrain =
+        !w.activeInteriorId &&
+        !p.inVehicle &&
+        (Math.hypot(w.train.x - p.x, w.train.y - p.y) < 165 ||
+          foundLocation?.kind === 'train_station');
+
       const activeStep = w.activeMission.steps[w.stepIndex] ?? null;
       const isNearStep =
         !w.activeInteriorId && activeStep
@@ -2971,6 +3258,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
                 },
                 camera: w.camera,
                 vehicles: w.vehicles,
+                train: w.train,
                 pedestrians: w.pedestrians,
                 workplaceNpcs: w.workplaceNpcs,
                 farmAnimals: w.farmAnimals,
@@ -3013,6 +3301,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           timeOfDay: w.timeOfDay,
           weather: resolvedWeather,
           vehicles: w.vehicles,
+          train: w.train,
           pedestrians: w.pedestrians,
           workplaceNpcs: w.workplaceNpcs,
           farmAnimals: w.farmAnimals,
@@ -3063,6 +3352,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           p.y,
           p.angle,
           w.vehicles,
+          w.train,
           remoteListBuf,
           mapTargetX,
           mapTargetY,
@@ -3076,6 +3366,20 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
       if (hudTick >= 0.22) {
         hudTick = 0;
         setNearVehicle(!p.inVehicle && !w.activeInteriorId ? closestVeh : null);
+        setNearTrainUI(isNearTrain);
+        setInTrainUI(w.train.occupiedByPlayer);
+        if (w.train.occupiedByPlayer) {
+          const nextSt =
+            TRAIN_STATIONS.find((s) => s.id === w.train.nextStationId) ?? TRAIN_STATIONS[1];
+          const distM = Math.round(getCircularTrackDistance(w.train.s, nextSt.s) * 0.45);
+          setTrainHud({
+            speedKmh: Math.round(Math.abs(w.train.speed) * 0.45),
+            nextStation: nextSt.shortName,
+            distM,
+          });
+        } else {
+          setTrainHud(null);
+        }
         setNearMissionStep(isNearStep);
         setNearLocation(foundLocation);
         setNearWorkplaceNpc(foundNpc);
@@ -3177,11 +3481,13 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           }
         }
         setSpecialContextLabel(specLabel);
-        const vehName = activeVeh
-          ? activeVeh.isAircraft
-            ? getAircraftById(activeVeh.type).name
-            : getVehicleById(activeVeh.type).name
-          : 'Yaya';
+        const vehName = w.train.occupiedByPlayer
+          ? 'Yozgat Ekspresi (Tren)'
+          : activeVeh
+            ? activeVeh.isAircraft
+              ? getAircraftById(activeVeh.type).name
+              : getVehicleById(activeVeh.type).name
+            : 'Yaya';
         const vehPower = activeVeh
           ? activeVeh.isAircraft
             ? getAircraftById(activeVeh.type).powerLabel ?? ''
@@ -3484,6 +3790,25 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
         </div>
       )}
 
+      {/* Train Driving Banner (non-blurred, compact) */}
+      {inTrainUI && trainHud && !activeInteriorIdUI && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 rounded-xl border border-rose-400/50 bg-[#101620]/88 px-3 py-1.5 text-xs text-slate-100 shadow-lg">
+          <TrainFront className="w-4 h-4 text-rose-400 shrink-0" />
+          <span className="font-black text-amber-300 tabular-nums">{trainHud.speedKmh} km/s</span>
+          <span className="text-slate-300 whitespace-nowrap">
+            Sonraki: <strong className="text-white">{trainHud.nextStation}</strong> ({trainHud.distM}m)
+          </span>
+          <button
+            type="button"
+            onClick={() => soundEngine.playTrainHorn()}
+            className="rounded-lg bg-rose-600/90 hover:bg-rose-500 px-2 py-0.5 text-[10px] font-bold text-white flex items-center gap-1"
+          >
+            <Volume2 className="w-3 h-3" />
+            <span>Korna</span>
+          </button>
+        </div>
+      )}
+
       {/* Action Toast */}
       {toastMsg && (
         <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 rounded-xl bg-[#171C26]/80 border border-[#E5A93C]/50 text-xs font-semibold text-amber-200 shadow-lg whitespace-nowrap">
@@ -3620,7 +3945,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
 
         <div className="flex items-center gap-2">
           {/* On-Foot Jump, Weapon Switch & Fire/Melee Combat Buttons */}
-          {!isInVehicleUI && !activeInteriorIdUI && (
+          {!isInVehicleUI && !inTrainUI && !activeInteriorIdUI && (
             <>
               {(profile.unlockedWeapons?.length ?? 1) > 1 && (
                 <button
@@ -3670,10 +3995,21 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             </>
           )}
 
-          {/* Driving / Flying Primary Controls: DRIFT + RÖMORK + FREN + GAZ */}
-          {isInVehicleUI && (
+          {/* Driving / Flying / Train Primary Controls: DRIFT + RÖMORK + KORNA + FREN + GAZ */}
+          {(isInVehicleUI || inTrainUI) && (
             <>
-              {!isInAircraftUI && trailerAttachedUI && (
+              {inTrainUI && (
+                <button
+                  type="button"
+                  onClick={() => soundEngine.playTrainHorn()}
+                  aria-label="Tren Kornası"
+                  className="w-13 h-13 sm:w-15 sm:h-15 rounded-2xl bg-rose-600/90 border border-rose-300/50 text-white font-bold text-[10px] flex flex-col items-center justify-center active:scale-95 transition-transform shadow-lg"
+                >
+                  <Volume2 className="w-4 h-4" />
+                  <span className="mt-0.5">Korna</span>
+                </button>
+              )}
+              {!inTrainUI && !isInAircraftUI && trailerAttachedUI && (
                 <button
                   type="button"
                   onClick={handleToggleTrailer}
@@ -3684,7 +4020,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
                   <span className="text-[9px] text-amber-400">Bırak (R)</span>
                 </button>
               )}
-              {!isInAircraftUI && (
+              {!inTrainUI && !isInAircraftUI && (
                 <button
                   type="button"
                   onPointerDown={() => {
@@ -3749,17 +4085,22 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
             </>
           )}
 
-          {/* Enter / Exit Vehicle or Aircraft Button */}
-          {(nearVehicle || isInVehicleUI) && !activeInteriorIdUI && (
+          {/* Enter / Exit Vehicle, Aircraft or Train Button */}
+          {(nearVehicle || isInVehicleUI || nearTrainUI || inTrainUI) && !activeInteriorIdUI && (
             <button
               type="button"
               onClick={handleToggleVehicle}
               className="w-14 h-14 sm:h-16 rounded-2xl bg-[#1E2533]/95 border border-[#E5A93C]/60 text-amber-200 font-semibold text-xs flex flex-col items-center justify-center active:scale-95 transition-transform shadow-lg"
             >
-              {isInVehicleUI ? (
+              {isInVehicleUI || inTrainUI ? (
                 <>
                   <LogOut className="w-5 h-5" />
                   <span className="text-[10px] mt-1">İn</span>
+                </>
+              ) : !nearVehicle && nearTrainUI ? (
+                <>
+                  <TrainFront className="w-5 h-5 text-rose-400" />
+                  <span className="text-[10px] mt-1">Tren</span>
                 </>
               ) : nearVehicle?.isAircraft ? (
                 <>
@@ -3918,7 +4259,7 @@ export const PlayableWorld: React.FC<PlayableWorldProps> = ({
           }}
           onSpawnGarageVehicle={handleSpawnGarageVehicle}
           onRentVehicle={onRentVehicle}
-          onPurchaseVehicle={onPurchaseVehicle}
+          onPurchaseVehicle={handleDealershipPurchase}
           onCustomizeVehicle={onCustomizeVehicle}
           onRepairVehicle={handleRepairActiveVehicle}
           onSelectWeapon={onSelectWeapon}
@@ -3945,6 +4286,7 @@ function renderMinimap(
   py: number,
   pAngle: number,
   vehicles: WorldVehicle[],
+  train: TrainState,
   remoteMembers: RoomMember[],
   targetX: number | null,
   targetY: number | null,
@@ -4113,6 +4455,7 @@ function renderMinimap(
     [5200, 4860, '#2DD4BF'], // Yenişehir 2nd City
     [YEMEKSEPETI_BOUNDS.x, YEMEKSEPETI_BOUNDS.y, '#EC4899'], // Yemeksepeti Merkezi
     [5380, 3525, '#EAB308'], // Yenişehir Tarım Tarlaları
+    [HARBOR_BOUNDS.xMin + 120, HARBOR_BOUNDS.yMin + 80, '#06B6D4'], // Tez Deniz Limanı & Tuzla
   ];
   for (const [mx, my, col] of markers) {
     ctx.fillStyle = col;
@@ -4120,6 +4463,48 @@ function renderMinimap(
     ctx.arc(mx * scale, my * scale, 2.8, 0, Math.PI * 2);
     ctx.fill();
   }
+
+  // Harbor Quay & Salt Pan Basin
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(
+    HARBOR_BOUNDS.xMin * scale,
+    HARBOR_BOUNDS.yMin * scale,
+    (HARBOR_BOUNDS.xMax - HARBOR_BOUNDS.xMin) * scale,
+    (HARBOR_BOUNDS.yMax - HARBOR_BOUNDS.yMin) * scale
+  );
+  ctx.fillStyle = '#E2E8F0';
+  ctx.fillRect(
+    HARBOR_BOUNDS.saltPanX * scale,
+    HARBOR_BOUNDS.saltPanY * scale,
+    HARBOR_BOUNDS.saltPanW * scale,
+    HARBOR_BOUNDS.saltPanH * scale
+  );
+
+  // Perimeter Railway Loop & 4 Train Stations
+  ctx.save();
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash([4, 3]);
+  ctx.beginPath();
+  TRAIN_TRACK_SAMPLES.forEach((smp, i) => {
+    if (i === 0) ctx.moveTo(smp.x * scale, smp.y * scale);
+    else ctx.lineTo(smp.x * scale, smp.y * scale);
+  });
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+
+  for (const st of TRAIN_STATIONS) {
+    ctx.fillStyle = '#DC2626';
+    ctx.fillRect(st.x * scale - 2.6, st.y * scale - 2.6, 5.2, 5.2);
+  }
+
+  // Moving Train Marker
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillRect(train.x * scale - 3, train.y * scale - 3, 6, 6);
+  ctx.strokeStyle = '#DC2626';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(train.x * scale - 3, train.y * scale - 3, 6, 6);
 
   // Heavy Machinery & Commercial Transport (Traktörler, Biçerdöverler, Ekskavatör, Damperli Kamyon, Beton Mikseri, Otobüs)
   ctx.fillStyle = '#F59E0B';

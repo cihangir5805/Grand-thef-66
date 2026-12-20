@@ -3,6 +3,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import {
   CITY_BUILDINGS,
   CITY_LOCATIONS,
+  DEALERSHIP_SPAWN_SPOT,
   ROAD_LINES_X,
   ROAD_LINES_Y,
   ROAD_WIDTH,
@@ -16,6 +17,7 @@ import {
   AIRPORT_RUNWAY_CROSS,
   BAY_BOUNDS,
   DIRT_ROAD_POINTS,
+  HARBOR_BOUNDS,
   POWER_PLANT_BOUNDS,
   QUARRY_BOUNDS,
   SEHITLIK_BOUNDS,
@@ -27,6 +29,13 @@ import {
   getTerrainSlope,
   getTerrainSurface,
 } from './terrain';
+import {
+  TRAIN_BRIDGE_Y,
+  TRAIN_STATIONS,
+  TRAIN_TRACK_SAMPLES,
+  TRAIN_TRACK_Y_BASE,
+  type TrainState,
+} from './trainSystem';
 import { getRoleById } from '../data/gameCatalog';
 import {
   AnimalRig,
@@ -105,6 +114,7 @@ export interface ThreeWorldSyncState {
     walkPhase: number;
   };
   interiorNpcs: InteriorNpc[];
+  train?: TrainState;
   quality: GraphicsQuality;
   timeSec: number;
 }
@@ -200,6 +210,12 @@ export class ThreeWorldController {
   private missionBeacon: THREE.Group;
   private waterMesh!: THREE.Mesh;
   private oceanMesh!: THREE.Mesh;
+  private oceanTex?: THREE.CanvasTexture;
+  private bayWaterTex?: THREE.CanvasTexture;
+  private foamMeshes: THREE.Mesh[] = [];
+  private lighthouseBeaconPivot?: THREE.Group;
+  private trainLocoGroup?: THREE.Group;
+  private trainCoachGroups: THREE.Group[] = [];
   private seaBoats: Array<{
     group: THREE.Group;
     mode: 'line' | 'loop';
@@ -241,8 +257,20 @@ export class ThreeWorldController {
 
   private vehicleRigs: Map<
     string,
-    { rig: VehicleRig; color: string; type: string; gearProgress?: number }
+    {
+      rig: VehicleRig;
+      color: string;
+      type: string;
+      gearProgress?: number;
+      lastX?: number;
+      lastY?: number;
+      lastAngle?: number;
+      cachedGroundY?: number;
+      cachedSlopePitch?: number;
+      cachedSlopeRoll?: number;
+    }
   > = new Map();
+  private lastWeaponKey = '';
   private pedRigs: Map<string, CharacterRig> = new Map();
   private workplaceNpcRigs: Map<string, { rig: CharacterRig; tag: THREE.Sprite }> = new Map();
   private animalRigs: Map<string, AnimalRig> = new Map();
@@ -276,21 +304,27 @@ export class ThreeWorldController {
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
 
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
-    const gl = this.renderer.getContext();
-    this.isSoftwareGl = detectSoftwareGl(gl);
+    const probeCanvas = document.createElement('canvas');
+    const probeGl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+    this.isSoftwareGl = probeGl ? detectSoftwareGl(probeGl) : false;
+    if (probeGl) {
+      probeGl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
 
-    const maxDpr = this.isSoftwareGl ? 1 : quality === 'yuksek' ? 2 : 1.35;
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl && quality === 'yuksek',
+      powerPreference: 'high-performance',
+      stencil: false,
+    });
+
+    const maxDpr = this.isSoftwareGl ? 1 : quality === 'yuksek' ? 1.5 : 1.0;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && quality === 'yuksek';
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -306,7 +340,7 @@ export class ThreeWorldController {
     this.scene.environment = this.envRT.texture;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(56, width / height, 4.5, 7600);
+    this.camera = new THREE.PerspectiveCamera(56, width / height, 4.5, 6800);
     this.camera.position.set(1120, 90, 1220);
 
     this.hemiLight = new THREE.HemisphereLight(0x9ac5f4, 0x262d38, 0.92);
@@ -317,13 +351,13 @@ export class ThreeWorldController {
     if (this.renderer.shadowMap.enabled) {
       this.keyLight.castShadow = true;
       this.keyLight.shadow.mapSize.set(1024, 1024);
-      const d = 540;
+      const d = 380;
       this.keyLight.shadow.camera.left = -d;
       this.keyLight.shadow.camera.right = d;
       this.keyLight.shadow.camera.top = d;
       this.keyLight.shadow.camera.bottom = -d;
-      this.keyLight.shadow.camera.near = 20;
-      this.keyLight.shadow.camera.far = 1650;
+      this.keyLight.shadow.camera.near = 40;
+      this.keyLight.shadow.camera.far = 1150;
       this.keyLight.shadow.bias = -0.0005;
       this.keyLight.shadow.normalBias = 0.05;
     }
@@ -374,7 +408,7 @@ export class ThreeWorldController {
   };
 
   private buildTerrainAndRoads() {
-    const segs = 128;
+    const segs = 96;
     const terrainGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, segs, segs);
     terrainGeo.rotateX(-Math.PI * 0.5);
     const pos = terrainGeo.attributes.position;
@@ -431,19 +465,80 @@ export class ThreeWorldController {
     terrainMesh.receiveShadow = true;
     this.cityGroup.add(terrainMesh);
 
-    // Expansive Outer Ocean Sea (replaces world-edge void with living sea horizon)
+    // Procedural Salty Sea Texture (brine blue-turquoise, white seafoam crests & crystalline salt flecks)
+    const createSaltySeaTexture = (repeatX: number, repeatY: number): THREE.CanvasTexture => {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#094466';
+      g.fillRect(0, 0, 512, 512);
+
+      // Subtle brine depth swells
+      for (let i = 0; i < 42; i++) {
+        const wx = ((i * 97) % 512);
+        const wy = ((i * 131) % 512);
+        const rad = 52 + (i % 5) * 18;
+        const grd = g.createRadialGradient(wx, wy, 4, wx, wy, rad);
+        grd.addColorStop(0, i % 2 === 0 ? 'rgba(14, 116, 144, 0.36)' : 'rgba(6, 55, 86, 0.35)');
+        grd.addColorStop(1, 'rgba(9, 68, 102, 0)');
+        g.fillStyle = grd;
+        g.fillRect(wx - rad, wy - rad, rad * 2, rad * 2);
+      }
+
+      // White seafoam streaks & wavy salt-crust lines
+      for (let y = 14; y < 512; y += 34) {
+        g.strokeStyle = y % 68 === 14 ? 'rgba(241, 248, 255, 0.36)' : 'rgba(186, 230, 253, 0.22)';
+        g.lineWidth = y % 68 === 14 ? 2.4 : 1.6;
+        g.beginPath();
+        for (let x = 0; x <= 512; x += 24) {
+          const wave = Math.sin((x / 512) * Math.PI * 4 + y * 0.12) * 5;
+          if (x === 0) g.moveTo(x, y + wave);
+          else g.lineTo(x, y + wave);
+        }
+        g.stroke();
+      }
+
+      // Sparkling white sea-salt crystal specks floating on the brine
+      for (let i = 0; i < 420; i++) {
+        const sx = (i * 73 + 29) % 512;
+        const sy = (i * 151 + 17) % 512;
+        const sz = i % 9 === 0 ? 3.2 : 1.6;
+        g.fillStyle = i % 5 === 0 ? 'rgba(255, 255, 255, 0.72)' : 'rgba(224, 242, 254, 0.42)';
+        g.fillRect(sx, sy, sz, sz * 0.75);
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatX, repeatY);
+      tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+      return tex;
+    };
+
+    // Expansive Outer Salty Ocean Sea (replaces world-edge void with living salty sea horizon)
+    this.oceanTex = createSaltySeaTexture(24, 24);
     const oceanMat = new THREE.MeshStandardMaterial({
-      color: 0x0a4268,
-      roughness: 0.16,
-      metalness: 0.58,
+      color: 0xffffff,
+      map: this.oceanTex,
+      roughness: 0.22,
+      metalness: 0.42,
     });
     this.oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(22000, 22000), oceanMat);
     this.oceanMesh.rotation.x = -Math.PI * 0.5;
     this.oceanMesh.position.set(WORLD_SIZE * 0.5, -1.65, WORLD_SIZE * 0.5);
     this.cityGroup.add(this.oceanMesh);
 
-    // Subtle Coastal Sand / Quay Border framing the island land perimeter
-    const quayMat = new THREE.MeshStandardMaterial({ color: 0x948063, roughness: 0.92 });
+    // Subtle Coastal Sand / Quay Border + White Sea-Salt Foam Crust framing the island perimeter
+    const quayMat = new THREE.MeshStandardMaterial({ color: 0xa28c6b, roughness: 0.92 });
+    const saltCrustMat = new THREE.MeshStandardMaterial({
+      color: 0xf4f9ff,
+      roughness: 0.88,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.82,
+    });
     for (const [qx, qz, qw, qd] of [
       [WORLD_SIZE * 0.5, -28, WORLD_SIZE + 80, 62],
       [WORLD_SIZE * 0.5, WORLD_SIZE + 28, WORLD_SIZE + 80, 62],
@@ -454,14 +549,29 @@ export class ThreeWorldController {
       skirt.position.set(qx, -2.9, qz);
       this.cityGroup.add(skirt);
     }
+    // White salty seafoam rim along island edges
+    for (const [fx, fz, fw, fd] of [
+      [WORLD_SIZE * 0.5, -66, WORLD_SIZE + 170, 26],
+      [WORLD_SIZE * 0.5, WORLD_SIZE + 66, WORLD_SIZE + 170, 26],
+      [-66, WORLD_SIZE * 0.5, 26, WORLD_SIZE + 170],
+      [WORLD_SIZE + 66, WORLD_SIZE * 0.5, 26, WORLD_SIZE + 170],
+    ]) {
+      const foam = new THREE.Mesh(new THREE.PlaneGeometry(fw, fd), saltCrustMat);
+      foam.rotation.x = -Math.PI * 0.5;
+      foam.position.set(fx, -1.32, fz);
+      this.cityGroup.add(foam);
+      this.foamMeshes.push(foam);
+    }
 
-    // Bay Water + Bridge
+    // Salty Bay Water + Shoreline Foam
+    this.bayWaterTex = createSaltySeaTexture(8, 3);
     this.waterMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(BAY_BOUNDS.xMax + 340, BAY_BOUNDS.yMax - BAY_BOUNDS.yMin),
       new THREE.MeshStandardMaterial({
-        color: 0x0b3b5b,
-        roughness: 0.14,
-        metalness: 0.55,
+        color: 0xffffff,
+        map: this.bayWaterTex,
+        roughness: 0.18,
+        metalness: 0.44,
       })
     );
     this.waterMesh.rotation.x = -Math.PI * 0.5;
@@ -472,8 +582,204 @@ export class ThreeWorldController {
     );
     this.cityGroup.add(this.waterMesh);
 
-    // Animated Ships & Boats in the Bay & Surrounding Sea
-    const createShipRig = (kind: 'cargo' | 'ferry' | 'fishing' | 'speedboat'): THREE.Group => {
+    // Bay shoreline white salt-foam bands
+    for (const [bx, bz, bw, bd] of [
+      [(BAY_BOUNDS.xMax + 260) * 0.5, BAY_BOUNDS.yMin + 12, BAY_BOUNDS.xMax + 180, 18],
+      [(BAY_BOUNDS.xMax + 260) * 0.5, BAY_BOUNDS.yMax - 12, BAY_BOUNDS.xMax + 180, 18],
+    ]) {
+      const bFoam = new THREE.Mesh(new THREE.PlaneGeometry(bw, bd), saltCrustMat);
+      bFoam.rotation.x = -Math.PI * 0.5;
+      bFoam.position.set(bx, -0.52, bz);
+      this.cityGroup.add(bFoam);
+      this.foamMeshes.push(bFoam);
+    }
+
+    // ===== TEZ DENİZ LİMANI & TUZLA (Coastal Harbor, Piers, Salt Pans, Containers, Crane & Lighthouse) =====
+    {
+      const harborGroup = new THREE.Group();
+      const concreteMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 });
+      const dockWoodMat = new THREE.MeshStandardMaterial({ color: 0x785535, roughness: 0.9 });
+      const pilingMat = new THREE.MeshStandardMaterial({ color: 0x3f2e1f, roughness: 0.95 });
+      const steelOrangeMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.45, metalness: 0.35 });
+      const whitePaintMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.48 });
+      const redStripeMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 });
+
+      const hw = HARBOR_BOUNDS.xMax - HARBOR_BOUNDS.xMin;
+      const hd = 115;
+      const quay = new THREE.Mesh(new THREE.BoxGeometry(hw, 4.5, hd), concreteMat);
+      quay.position.set(HARBOR_BOUNDS.xMin + hw * 0.5, -0.6, HARBOR_BOUNDS.yMin + hd * 0.5);
+      quay.receiveShadow = true;
+      harborGroup.add(quay);
+
+      // Two piers extending southward into the salty bay
+      for (const pierX of [HARBOR_BOUNDS.pier1X, HARBOR_BOUNDS.pier2X]) {
+        const pierLen = HARBOR_BOUNDS.pierEndY - (HARBOR_BOUNDS.yMin + hd - 10);
+        const pierCenterZ = HARBOR_BOUNDS.yMin + hd - 10 + pierLen * 0.5;
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(46, 3.2, pierLen), dockWoodMat);
+        deck.position.set(pierX, 0.8, pierCenterZ);
+        deck.receiveShadow = true;
+        harborGroup.add(deck);
+        // Mooring bollards & pilings
+        for (let z = HARBOR_BOUNDS.yMin + hd + 12; z <= HARBOR_BOUNDS.pierEndY - 8; z += 36) {
+          for (const sx of [-19, 19]) {
+            const pile = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.0, 9, 8), pilingMat);
+            pile.position.set(pierX + sx, -2.2, z);
+            const bollard = new THREE.Mesh(
+              new THREE.CylinderGeometry(1.5, 1.8, 3.2, 8),
+              new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.7 })
+            );
+            bollard.position.set(pierX + sx, 3.8, z);
+            harborGroup.add(pile, bollard);
+          }
+        }
+      }
+
+      // Coastal Tuzla (Salt-Drying Evaporation Basin + Shimmering White Salt Crystal Mounds)
+      const panFrame = new THREE.Mesh(
+        new THREE.BoxGeometry(HARBOR_BOUNDS.saltPanW + 10, 1.8, HARBOR_BOUNDS.saltPanH + 10),
+        concreteMat
+      );
+      panFrame.position.set(
+        HARBOR_BOUNDS.saltPanX + HARBOR_BOUNDS.saltPanW * 0.5,
+        1.1,
+        HARBOR_BOUNDS.saltPanY + HARBOR_BOUNDS.saltPanH * 0.5
+      );
+      const brineBed = new THREE.Mesh(
+        new THREE.PlaneGeometry(HARBOR_BOUNDS.saltPanW - 4, HARBOR_BOUNDS.saltPanH - 4),
+        new THREE.MeshStandardMaterial({ color: 0xdff4ff, roughness: 0.14, metalness: 0.35 })
+      );
+      brineBed.rotation.x = -Math.PI * 0.5;
+      brineBed.position.set(
+        HARBOR_BOUNDS.saltPanX + HARBOR_BOUNDS.saltPanW * 0.5,
+        2.12,
+        HARBOR_BOUNDS.saltPanY + HARBOR_BOUNDS.saltPanH * 0.5
+      );
+      harborGroup.add(panFrame, brineBed);
+
+      const saltPileMat = new THREE.MeshStandardMaterial({ color: 0xf8fbff, roughness: 0.65, metalness: 0.08 });
+      for (const [sx, sz, sr, sh] of [
+        [312, 2012, 16, 11],
+        [348, 2014, 13, 9],
+        [384, 2010, 18, 12],
+      ]) {
+        const mound = new THREE.Mesh(new THREE.ConeGeometry(sr, sh, 10), saltPileMat);
+        mound.position.set(sx, 2 + sh * 0.5, sz);
+        harborGroup.add(mound);
+      }
+
+      // Harbor Warehouse & Cargo Containers
+      const warehouse = new THREE.Mesh(
+        new THREE.BoxGeometry(110, 26, 56),
+        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72 })
+      );
+      warehouse.position.set(570, 13.5, 2010);
+      const wRoof = new THREE.Mesh(
+        new THREE.BoxGeometry(116, 4, 62),
+        new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.55 })
+      );
+      wRoof.position.set(570, 28, 2010);
+      harborGroup.add(warehouse, wRoof);
+
+      // Harbor Signboard
+      const hSignTex = createSignTexture('TEZ DENİZ LİMANI & TUZLA', '#0369a1', '#f8fafc');
+      const hSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(76, 15),
+        new THREE.MeshBasicMaterial({ map: hSignTex, side: THREE.DoubleSide })
+      );
+      hSign.position.set(570, 38, 2039);
+      harborGroup.add(hSign);
+
+      // Stacked shipping containers
+      const cCols = [0xdc2626, 0x2563eb, 0x059669, 0xd97706];
+      for (let i = 0; i < 4; i++) {
+        const cBox = new THREE.Mesh(
+          new THREE.BoxGeometry(36, 14, 16),
+          new THREE.MeshStandardMaterial({ color: cCols[i % cCols.length], roughness: 0.65 })
+        );
+        cBox.position.set(780 + (i % 2) * 42, 8.2 + Math.floor(i / 2) * 14, 2016);
+        harborGroup.add(cBox);
+      }
+
+      // Harbor Gantry Crane beside Pier 2
+      const craneLeg1 = new THREE.Mesh(new THREE.BoxGeometry(6, 58, 6), steelOrangeMat);
+      craneLeg1.position.set(666, 29, 2060);
+      const craneLeg2 = new THREE.Mesh(new THREE.BoxGeometry(6, 58, 6), steelOrangeMat);
+      craneLeg2.position.set(714, 29, 2060);
+      const craneBoom = new THREE.Mesh(new THREE.BoxGeometry(10, 6, 98), steelOrangeMat);
+      craneBoom.position.set(690, 56, 2100);
+      const craneCab = new THREE.Mesh(new THREE.BoxGeometry(14, 12, 14), whitePaintMat);
+      craneCab.position.set(690, 48, 2062);
+      harborGroup.add(craneLeg1, craneLeg2, craneBoom, craneCab);
+
+      // Classic Red & White Harbor Lighthouse (Deniz Feneri) with Rotating Beacon
+      const lhX = HARBOR_BOUNDS.lighthouseX;
+      const lhZ = HARBOR_BOUNDS.lighthouseY;
+      const lhBase = new THREE.Mesh(new THREE.CylinderGeometry(13, 16, 10, 14), concreteMat);
+      lhBase.position.set(lhX, 5, lhZ);
+      const lhTower1 = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 12, 22, 14), whitePaintMat);
+      lhTower1.position.set(lhX, 21, lhZ);
+      const lhStripe = new THREE.Mesh(new THREE.CylinderGeometry(9.2, 10.5, 18, 14), redStripeMat);
+      lhStripe.position.set(lhX, 41, lhZ);
+      const lhTower2 = new THREE.Mesh(new THREE.CylinderGeometry(7.8, 9.2, 18, 14), whitePaintMat);
+      lhTower2.position.set(lhX, 59, lhZ);
+      const lhLamp = new THREE.Mesh(
+        new THREE.CylinderGeometry(6.2, 6.2, 9, 12),
+        new THREE.MeshBasicMaterial({ color: 0xfef08a })
+      );
+      lhLamp.position.set(lhX, 72.5, lhZ);
+      const lhCap = new THREE.Mesh(new THREE.ConeGeometry(8.8, 11, 12), redStripeMat);
+      lhCap.position.set(lhX, 82.5, lhZ);
+      harborGroup.add(lhBase, lhTower1, lhStripe, lhTower2, lhLamp, lhCap);
+
+      const beaconPivot = new THREE.Group();
+      beaconPivot.position.set(lhX, 72.5, lhZ);
+      const beam = new THREE.Mesh(
+        new THREE.ConeGeometry(16, 130, 12, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0xfef08a,
+          transparent: true,
+          opacity: 0.16,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      beam.rotation.z = -Math.PI * 0.5;
+      beam.position.x = 65;
+      beaconPivot.add(beam);
+      harborGroup.add(beaconPivot);
+      this.lighthouseBeaconPivot = beaconPivot;
+
+      this.cityGroup.add(harborGroup);
+    }
+
+    // Exclusive Painted Dealership Delivery Bay in front of Oto Galeri
+    {
+      const bayPad = new THREE.Mesh(
+        new THREE.PlaneGeometry(118, 66),
+        new THREE.MeshStandardMaterial({
+          color: 0x0f172a,
+          roughness: 0.68,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        })
+      );
+      bayPad.rotation.x = -Math.PI * 0.5;
+      bayPad.position.set(DEALERSHIP_SPAWN_SPOT.x, 0.24, DEALERSHIP_SPAWN_SPOT.y);
+      this.cityGroup.add(bayPad);
+
+      const borderMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      const bTop = new THREE.Mesh(new THREE.PlaneGeometry(118, 3), borderMat);
+      bTop.rotation.x = -Math.PI * 0.5;
+      bTop.position.set(DEALERSHIP_SPAWN_SPOT.x, 0.28, DEALERSHIP_SPAWN_SPOT.y - 31.5);
+      const bBot = new THREE.Mesh(new THREE.PlaneGeometry(118, 3), borderMat);
+      bBot.rotation.x = -Math.PI * 0.5;
+      bBot.position.set(DEALERSHIP_SPAWN_SPOT.x, 0.28, DEALERSHIP_SPAWN_SPOT.y + 31.5);
+      this.cityGroup.add(bTop, bBot);
+    }
+
+    // ===== EXACT HARBOR SHIP FLEET: 1 Large Ship + 1 Medium Ship + 3 Small Ships =====
+    const createShipRig = (kind: 'cargo' | 'ferry' | 'fishing' | 'speedboat' | 'tug'): THREE.Group => {
       const g = new THREE.Group();
       const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 });
       const darkHullMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.58 });
@@ -482,84 +788,102 @@ export class ThreeWorldController {
       const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
 
       if (kind === 'cargo') {
-        const hull = new THREE.Mesh(new THREE.BoxGeometry(155, 16, 40), darkHullMat);
-        hull.position.y = 6;
-        const lower = new THREE.Mesh(new THREE.BoxGeometry(148, 6, 36), redHullMat);
-        lower.position.y = 1.5;
-        const bow = new THREE.Mesh(new THREE.ConeGeometry(21, 30, 4), darkHullMat);
+        // 1 LARGE Container Ship
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(178, 18, 46), darkHullMat);
+        hull.position.y = 7;
+        const lower = new THREE.Mesh(new THREE.BoxGeometry(170, 7, 42), redHullMat);
+        lower.position.y = 1.8;
+        const bow = new THREE.Mesh(new THREE.ConeGeometry(24, 34, 4), darkHullMat);
         bow.rotation.set(0, Math.PI * 0.25, -Math.PI * 0.5);
         bow.scale.set(0.75, 1, 1.32);
-        bow.position.set(92, 6.5, 0);
-        const bridge = new THREE.Mesh(new THREE.BoxGeometry(24, 30, 32), whiteMat);
-        bridge.position.set(-54, 28, 0);
-        const win = new THREE.Mesh(new THREE.BoxGeometry(2, 6, 26), glassMat);
-        win.position.set(-41.5, 36, 0);
-        const funnel = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.2, 16, 10), yellowMat);
-        funnel.position.set(-60, 48, 0);
+        bow.position.set(106, 7.5, 0);
+        const bridge = new THREE.Mesh(new THREE.BoxGeometry(26, 34, 36), whiteMat);
+        bridge.position.set(-62, 31, 0);
+        const win = new THREE.Mesh(new THREE.BoxGeometry(2.2, 7, 30), glassMat);
+        win.position.set(-48.5, 39, 0);
+        const funnel = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 5.8, 18, 10), yellowMat);
+        funnel.position.set(-68, 54, 0);
         g.add(hull, lower, bow, bridge, win, funnel);
         const containerColors = [0xdc2626, 0x2563eb, 0x059669, 0xd97706, 0x0284c7];
         for (let r = 0; r < 5; r++) {
           for (let c = -1; c <= 1; c++) {
             const box = new THREE.Mesh(
-              new THREE.BoxGeometry(18, 9.5, 9.5),
+              new THREE.BoxGeometry(21, 10.5, 10.5),
               new THREE.MeshStandardMaterial({ color: containerColors[(r + c + 3) % containerColors.length], roughness: 0.65 })
             );
-            box.position.set(-22 + r * 20, 19, c * 10.5);
+            box.position.set(-24 + r * 23, 21, c * 11.8);
             g.add(box);
           }
         }
       } else if (kind === 'ferry') {
-        // Classic Turkish Vapur Ferry
-        const hull = new THREE.Mesh(new THREE.BoxGeometry(88, 10, 26), whiteMat);
-        hull.position.y = 4;
-        const stripe = new THREE.Mesh(new THREE.BoxGeometry(90, 2.2, 26.6), new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.4 }));
-        stripe.position.y = 7.5;
-        const deck1 = new THREE.Mesh(new THREE.BoxGeometry(66, 9, 21), whiteMat);
-        deck1.position.y = 13.5;
-        const deck2 = new THREE.Mesh(new THREE.BoxGeometry(46, 8, 18), whiteMat);
-        deck2.position.y = 22;
-        const win1 = new THREE.Mesh(new THREE.BoxGeometry(58, 4.2, 21.6), glassMat);
-        win1.position.y = 14.5;
-        const win2 = new THREE.Mesh(new THREE.BoxGeometry(38, 3.8, 18.6), glassMat);
-        win2.position.y = 22.8;
-        const funnel = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.8, 14, 10), yellowMat);
-        funnel.position.set(-2, 32, 0);
-        const cap = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3.3, 3.2, 10), redHullMat);
-        cap.position.set(-2, 38, 0);
+        // 1 MEDIUM Classic Turkish Vapur Ferry
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(96, 11, 28), whiteMat);
+        hull.position.y = 4.5;
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(98, 2.5, 28.6), new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.4 }));
+        stripe.position.y = 8.2;
+        const deck1 = new THREE.Mesh(new THREE.BoxGeometry(72, 9.5, 22), whiteMat);
+        deck1.position.y = 14.5;
+        const deck2 = new THREE.Mesh(new THREE.BoxGeometry(50, 8.5, 19), whiteMat);
+        deck2.position.y = 23.5;
+        const win1 = new THREE.Mesh(new THREE.BoxGeometry(64, 4.4, 22.6), glassMat);
+        win1.position.y = 15.5;
+        const win2 = new THREE.Mesh(new THREE.BoxGeometry(42, 4.0, 19.6), glassMat);
+        win2.position.y = 24.4;
+        const funnel = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.1, 15, 10), yellowMat);
+        funnel.position.set(-2, 34, 0);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 3.4, 10), redHullMat);
+        cap.position.set(-2, 40.5, 0);
         g.add(hull, stripe, deck1, deck2, win1, win2, funnel, cap);
       } else if (kind === 'fishing') {
-        const hull = new THREE.Mesh(new THREE.BoxGeometry(38, 7, 14), new THREE.MeshStandardMaterial({ color: 0x1e40af, roughness: 0.6 }));
-        hull.position.y = 2.8;
-        const trim = new THREE.Mesh(new THREE.BoxGeometry(39, 1.4, 14.5), redHullMat);
-        trim.position.y = 5.6;
-        const cabin = new THREE.Mesh(new THREE.BoxGeometry(12, 9, 10), whiteMat);
-        cabin.position.set(-6, 10, 0);
-        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 18, 6), whiteMat);
-        mast.position.set(6, 14, 0);
+        // SMALL Ship 1: Blue Fishing Boat
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(40, 7.2, 14.5), new THREE.MeshStandardMaterial({ color: 0x1e40af, roughness: 0.6 }));
+        hull.position.y = 3;
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(41, 1.5, 15), redHullMat);
+        trim.position.y = 6;
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(12.5, 9.5, 10.5), whiteMat);
+        cabin.position.set(-6, 10.5, 0);
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 19, 6), whiteMat);
+        mast.position.set(6, 14.5, 0);
         g.add(hull, trim, cabin, mast);
+      } else if (kind === 'tug') {
+        // SMALL Ship 2: Harbor Tugboat
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(34, 8, 15.5), redHullMat);
+        hull.position.y = 3.2;
+        const bumper = new THREE.Mesh(new THREE.BoxGeometry(36, 2.2, 17), darkHullMat);
+        bumper.position.y = 6.2;
+        const wheelhouse = new THREE.Mesh(new THREE.BoxGeometry(13, 12, 11.5), yellowMat);
+        wheelhouse.position.set(-3, 12.2, 0);
+        const win = new THREE.Mesh(new THREE.BoxGeometry(13.5, 4, 10), glassMat);
+        win.position.set(-3, 14.2, 0);
+        const stack = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.4, 8, 8), darkHullMat);
+        stack.position.set(-11, 15.5, 0);
+        g.add(hull, bumper, wheelhouse, win, stack);
       } else {
-        const hull = new THREE.Mesh(new THREE.BoxGeometry(28, 4.2, 10.5), whiteMat);
-        hull.position.y = 1.8;
-        const nose = new THREE.Mesh(new THREE.ConeGeometry(5.8, 12, 4), whiteMat);
+        // SMALL Ship 3: Sleek Speedboat
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(30, 4.4, 11), whiteMat);
+        hull.position.y = 1.9;
+        const nose = new THREE.Mesh(new THREE.ConeGeometry(6.1, 13, 4), whiteMat);
         nose.rotation.set(0, Math.PI * 0.25, -Math.PI * 0.5);
         nose.scale.set(0.45, 1, 1.2);
-        nose.position.set(19, 1.8, 0);
-        const windshield = new THREE.Mesh(new THREE.BoxGeometry(7, 3.6, 8.2), glassMat);
-        windshield.position.set(2, 5.2, 0);
+        nose.position.set(20.5, 1.9, 0);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(28, 1.1, 11.4), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4 }));
+        stripe.position.y = 3.1;
+        const windshield = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.8, 8.6), glassMat);
+        windshield.position.set(2, 5.4, 0);
         windshield.rotation.z = -0.35;
-        g.add(hull, nose, windshield);
+        g.add(hull, nose, stripe, windshield);
       }
       g.traverse((o) => {
         if (o instanceof THREE.Mesh) {
-          o.castShadow = true;
-          o.receiveShadow = true;
+          o.castShadow = false;
+          o.receiveShadow = false;
         }
       });
       return g;
     };
 
     const shipDefs: Array<{
-      kind: 'cargo' | 'ferry' | 'fishing' | 'speedboat';
+      kind: 'cargo' | 'ferry' | 'fishing' | 'speedboat' | 'tug';
       mode: 'line' | 'loop';
       x0: number;
       z0: number;
@@ -573,24 +897,226 @@ export class ThreeWorldController {
       phase: number;
       bobAmp: number;
     }> = [
-      // Bay ships & Turkish Vapur ferry
-      { kind: 'ferry', mode: 'line', x0: 210, z0: 2220, x1: 960, z1: 2220, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.14, phase: 0.1, bobAmp: 0.55 },
-      { kind: 'fishing', mode: 'line', x0: 1320, z0: 2420, x1: 2180, z1: 2420, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.18, phase: 0.5, bobAmp: 0.7 },
-      { kind: 'speedboat', mode: 'line', x0: 140, z0: 2430, x1: 940, z1: 2380, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.34, phase: 0.3, bobAmp: 0.45 },
-      // Outer surrounding ocean cargo ships, ferries, fishing boats
-      { kind: 'cargo', mode: 'line', x0: -520, z0: 900, x1: -520, z1: 5600, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.045, phase: 0.15, bobAmp: 0.65 },
-      { kind: 'cargo', mode: 'line', x0: 6950, z0: 5700, x1: 6950, z1: 1100, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.05, phase: 0.65, bobAmp: 0.65 },
-      { kind: 'ferry', mode: 'line', x0: 900, z0: 6920, x1: 5700, z1: 6920, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.075, phase: 0.25, bobAmp: 0.6 },
-      { kind: 'cargo', mode: 'line', x0: 5600, z0: -560, x1: 1000, z1: -560, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.052, phase: 0.4, bobAmp: 0.6 },
-      { kind: 'fishing', mode: 'loop', x0: 0, z0: 0, x1: 0, z1: 0, cx: -320, cz: 2310, rx: 140, rz: 280, speed: 0.26, phase: 0.2, bobAmp: 0.75 },
-      { kind: 'speedboat', mode: 'loop', x0: 0, z0: 0, x1: 0, z1: 0, cx: 6760, cz: 4250, rx: 110, rz: 260, speed: 0.48, phase: 1.4, bobAmp: 0.5 },
-      { kind: 'fishing', mode: 'loop', x0: 0, z0: 0, x1: 0, z1: 0, cx: 3400, cz: 6780, rx: 320, rz: 120, speed: 0.22, phase: 2.1, bobAmp: 0.72 },
+      // 1 LARGE Ship (Container Ship right off the Harbor mouth)
+      { kind: 'cargo', mode: 'line', x0: 390, z0: 2435, x1: 860, z1: 2435, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.09, phase: 0.12, bobAmp: 0.6 },
+      // 1 MEDIUM Ship (Classic Turkish Vapur Ferry in the East Bay)
+      { kind: 'ferry', mode: 'line', x0: 1360, z0: 2305, x1: 2210, z1: 2305, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.15, phase: 0.2, bobAmp: 0.55 },
+      // 3 SMALL Ships (Fishing boat, Harbor tugboat, Speedboat)
+      { kind: 'fishing', mode: 'line', x0: 310, z0: 2285, x1: 560, z1: 2285, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.22, phase: 0.5, bobAmp: 0.68 },
+      { kind: 'speedboat', mode: 'line', x0: 615, z0: 2295, x1: 930, z1: 2265, cx: 0, cz: 0, rx: 0, rz: 0, speed: 0.36, phase: 0.3, bobAmp: 0.45 },
+      { kind: 'tug', mode: 'loop', x0: 0, z0: 0, x1: 0, z1: 0, cx: -180, cz: 2310, rx: 105, rz: 145, speed: 0.26, phase: 1.1, bobAmp: 0.62 },
     ];
     for (const def of shipDefs) {
       const grp = createShipRig(def.kind);
       grp.position.set(def.mode === 'line' ? def.x0 : def.cx + def.rx, -1.2, def.mode === 'line' ? def.z0 : def.cz);
       this.cityGroup.add(grp);
       this.seaBoats.push({ group: grp, ...def });
+    }
+
+    // ===== PERIMETER RAILWAY LOOP, WEST STEEL BRIDGE, 4 STATIONS & MULTI-CAR DRIVABLE TRAIN =====
+    {
+      const railSteelMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.28, metalness: 0.85 });
+      const tieWoodMat = new THREE.MeshStandardMaterial({ color: 0x4b3523, roughness: 0.92 });
+      const ballastMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.95 });
+      const railBridgeMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.6 });
+
+      const sampleCount = TRAIN_TRACK_SAMPLES.length;
+      const tieGeo = new THREE.BoxGeometry(5, 0.9, 28);
+      const ballastGeo = new THREE.BoxGeometry(1, 0.6, 36);
+      const railGeo = new THREE.BoxGeometry(1, 1.4, 1.7);
+
+      const sleepersMesh = new THREE.InstancedMesh(tieGeo, tieWoodMat, sampleCount * 3);
+      sleepersMesh.frustumCulled = false;
+      const dummy = new THREE.Object3D();
+      let tieIdx = 0;
+
+      for (let i = 0; i < sampleCount; i++) {
+        const a = TRAIN_TRACK_SAMPLES[i];
+        const b = TRAIN_TRACK_SAMPLES[(i + 1) % sampleCount];
+        const dx = b.x - a.x;
+        const dz = b.y - a.y;
+        const len = Math.hypot(dx, dz);
+        const mx = (a.x + b.x) * 0.5;
+        const mz = (a.y + b.y) * 0.5;
+        const ang = Math.atan2(dz, dx);
+        const onBr = a.x < 340 && mz >= 2045 && mz <= 2575;
+        const yOff = onBr ? TRAIN_BRIDGE_Y : TRAIN_TRACK_Y_BASE;
+
+        if (!onBr) {
+          const bal = new THREE.Mesh(ballastGeo, ballastMat);
+          bal.scale.x = len + 6;
+          bal.position.set(mx, yOff - 0.9, mz);
+          bal.rotation.y = -ang;
+          this.cityGroup.add(bal);
+        }
+
+        // Twin steel rails (gauge ±8.2)
+        const nx = -Math.sin(ang);
+        const nz = Math.cos(ang);
+        for (const side of [-8.2, 8.2]) {
+          const rail = new THREE.Mesh(railGeo, railSteelMat);
+          rail.scale.x = len + 3;
+          rail.position.set(mx + nx * side, yOff + 0.3, mz + nz * side);
+          rail.rotation.y = -ang;
+          this.cityGroup.add(rail);
+        }
+
+        for (let k = 0; k < 3; k++) {
+          const t = (k + 0.5) / 3;
+          dummy.position.set(a.x + dx * t, yOff - 0.3, a.y + dz * t);
+          dummy.rotation.set(0, -ang, 0);
+          dummy.updateMatrix();
+          sleepersMesh.setMatrixAt(tieIdx++, dummy.matrix);
+        }
+      }
+      sleepersMesh.instanceMatrix.needsUpdate = true;
+      sleepersMesh.computeBoundingSphere();
+      this.cityGroup.add(sleepersMesh);
+
+      // West Steel Railway Trestle Bridge across the salty bay (x = 175, y = 2045..2575)
+      const rBridgeLen = 540;
+      const rDeck = new THREE.Mesh(new THREE.BoxGeometry(52, 4.2, rBridgeLen), railBridgeMat);
+      rDeck.position.set(175, TRAIN_BRIDGE_Y - 2.6, 2310);
+      this.cityGroup.add(rDeck);
+      for (const sx of [-24, 24]) {
+        const topChord = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.2, rBridgeLen), railBridgeMat);
+        topChord.position.set(175 + sx, TRAIN_BRIDGE_Y + 26, 2310);
+        this.cityGroup.add(topChord);
+        for (let z = 2050; z <= 2570; z += 52) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(3.0, 29, 3.0), railBridgeMat);
+          post.position.set(175 + sx, TRAIN_BRIDGE_Y + 12, z);
+          this.cityGroup.add(post);
+          if (sx < 0) {
+            const pier = new THREE.Mesh(new THREE.BoxGeometry(44, 16, 12), ballastMat);
+            pier.position.set(175, -5, z);
+            this.cityGroup.add(pier);
+          }
+        }
+      }
+
+      // 4 Distinct Train Stations on Different Sides (Batı, Kuzey, Doğu, Güney)
+      const stRoofMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.48 });
+      const stWallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 });
+      const stEdgeMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+      const stPillarMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.6 });
+
+      for (const st of TRAIN_STATIONS) {
+        const stGrp = new THREE.Group();
+        stGrp.position.set(st.x, 0, st.y);
+        stGrp.rotation.y = -st.angle;
+
+        const platZ = st.platformSide * 48;
+        const platform = new THREE.Mesh(new THREE.BoxGeometry(260, 5.2, 54), ballastMat);
+        platform.position.set(0, 2.2, platZ);
+        platform.receiveShadow = true;
+        stGrp.add(platform);
+
+        const edge = new THREE.Mesh(new THREE.BoxGeometry(260, 0.5, 4.2), stEdgeMat);
+        edge.position.set(0, 4.95, st.platformSide * 23);
+        stGrp.add(edge);
+
+        const building = new THREE.Mesh(new THREE.BoxGeometry(118, 28, 24), stWallMat);
+        building.position.set(0, 18.8, st.platformSide * 58);
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(142, 4.5, 48), stRoofMat);
+        roof.position.set(0, 34, st.platformSide * 46);
+        stGrp.add(building, roof);
+
+        for (const px of [-96, -48, 48, 96]) {
+          const pil = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.2, 29, 8), stPillarMat);
+          pil.position.set(px, 19, st.platformSide * 30);
+          stGrp.add(pil);
+        }
+
+        const signTex = createSignTexture(`${st.shortName.toUpperCase()} · TREN İSTASYONU`, '#991b1b', '#fef9c3');
+        const sign = new THREE.Mesh(
+          new THREE.PlaneGeometry(112, 16),
+          new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide })
+        );
+        sign.position.set(0, 45, st.platformSide * 34);
+        stGrp.add(sign);
+
+        this.cityGroup.add(stGrp);
+      }
+
+      // Composite Multi-Car 3D Train Rig (TCDD-Inspired Locomotive + 2 Passenger Coaches)
+      const createTrainCar = (isLoco: boolean): THREE.Group => {
+        const g = new THREE.Group();
+        const crimsonMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.34, metalness: 0.32 });
+        const silverMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.32, metalness: 0.45 });
+        const navyMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.4 });
+        const glassMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.12, metalness: 0.85 });
+        const wheelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.32, metalness: 0.9 });
+        const yellowTrimMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 });
+
+        // Bogies & Steel Wheels (grounded directly on rail top)
+        for (const bx of [-31, 31]) {
+          const bogie = new THREE.Mesh(new THREE.BoxGeometry(20, 4.5, 19), navyMat);
+          bogie.position.set(bx, 4.6, 0);
+          g.add(bogie);
+          for (const wx of [-6.5, 6.5]) {
+            for (const wz of [-9.4, 9.4]) {
+              const wh = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 3.8, 2.2, 12), wheelMat);
+              wh.rotation.x = Math.PI * 0.5;
+              wh.position.set(bx + wx, 3.8, wz);
+              g.add(wh);
+            }
+          }
+        }
+
+        if (isLoco) {
+          const body = new THREE.Mesh(new THREE.BoxGeometry(92, 24, 24), crimsonMat);
+          body.position.set(0, 18.5, 0);
+          const nose = new THREE.Mesh(new THREE.BoxGeometry(16, 17, 23.2), silverMat);
+          nose.position.set(49, 15.2, 0);
+          nose.rotation.z = -0.22;
+          const stripe = new THREE.Mesh(new THREE.BoxGeometry(98, 4.2, 24.6), silverMat);
+          stripe.position.set(1, 13.5, 0);
+          const bumper = new THREE.Mesh(new THREE.BoxGeometry(102, 4.5, 25), yellowTrimMat);
+          bumper.position.set(2, 7.6, 0);
+          const cabWin = new THREE.Mesh(new THREE.BoxGeometry(10, 9.5, 21), glassMat);
+          cabWin.position.set(42, 24.8, 0);
+          const roof = new THREE.Mesh(new THREE.BoxGeometry(88, 3.5, 21), navyMat);
+          roof.position.set(-1, 31.8, 0);
+          // Pantograph frame
+          const panto = new THREE.Mesh(new THREE.BoxGeometry(18, 1.4, 12), wheelMat);
+          panto.position.set(-18, 36.2, 0);
+          const pLeg = new THREE.Mesh(new THREE.BoxGeometry(2, 4, 2), wheelMat);
+          pLeg.position.set(-18, 34, 0);
+          // Twin bright LED headlights
+          for (const hz of [-7, 7]) {
+            const lamp = new THREE.Mesh(
+              new THREE.CylinderGeometry(2.2, 2.2, 1.5, 10),
+              new THREE.MeshBasicMaterial({ color: 0xfef9c3 })
+            );
+            lamp.rotation.z = Math.PI * 0.5;
+            lamp.position.set(55.5, 13.5, hz);
+            g.add(lamp);
+          }
+          g.add(body, nose, stripe, bumper, cabWin, roof, panto, pLeg);
+        } else {
+          const body = new THREE.Mesh(new THREE.BoxGeometry(98, 23, 23.4), silverMat);
+          body.position.set(0, 18.2, 0);
+          const lowerStripe = new THREE.Mesh(new THREE.BoxGeometry(98.6, 5.2, 24), crimsonMat);
+          lowerStripe.position.set(0, 10.6, 0);
+          const topStripe = new THREE.Mesh(new THREE.BoxGeometry(98.6, 2.6, 24), crimsonMat);
+          topStripe.position.set(0, 27.6, 0);
+          const roof = new THREE.Mesh(new THREE.BoxGeometry(96, 3.2, 20.5), navyMat);
+          roof.position.set(0, 30.8, 0);
+          const winBand = new THREE.Mesh(new THREE.BoxGeometry(84, 7.6, 24.2), glassMat);
+          winBand.position.set(0, 20.4, 0);
+          g.add(body, lowerStripe, topStripe, roof, winBand);
+        }
+        return g;
+      };
+
+      const loco = createTrainCar(true);
+      this.dynamicGroup.add(loco);
+      this.trainLocoGroup = loco;
+      for (let i = 0; i < 2; i++) {
+        const coach = createTrainCar(false);
+        this.dynamicGroup.add(coach);
+        this.trainCoachGroups.push(coach);
+      }
     }
 
     const bridgeLen = 620;
@@ -1025,18 +1551,16 @@ export class ThreeWorldController {
     belugaRing.position.set(5560, 0.9, 5140);
     this.cityGroup.add(belugaPad, belugaRing);
 
-    // Step-by-Step Interactive Agricultural Fields (Yenişehir 4 plots + Battal's Rural Farm plot)
-    const fieldPlots: Array<{ id: string; x: number; y: number; w: number; h: number; initPhase: 'idle' | 'plowed' | 'sown' | 'ready' }> = [
-      ...YENISEHIR_FIELDS.map((f, idx) => ({
+    // Step-by-Step Interactive Agricultural Fields (Yenişehir 4 leveled plots only)
+    const fieldPlots: Array<{ id: string; x: number; y: number; w: number; h: number; initPhase: 'idle' | 'plowed' | 'sown' | 'ready' }> =
+      YENISEHIR_FIELDS.map((f, idx) => ({
         id: `yeni_${idx}`,
         x: f.x,
         y: f.y,
         w: f.w,
         h: f.h,
         initPhase: (idx === 0 ? 'ready' : idx === 2 ? 'plowed' : idx === 3 ? 'sown' : 'idle') as 'idle' | 'plowed' | 'sown' | 'ready',
-      })),
-      { id: 'rural_farm', x: 1500, y: 2840, w: 380, h: 250, initPhase: 'idle' },
-    ];
+      }));
     for (const f of fieldPlots) {
       const fcx = f.x + f.w * 0.5;
       const fcz = f.y + f.h * 0.5;
@@ -1798,8 +2322,32 @@ export class ThreeWorldController {
       if (this.oceanMesh) {
         this.oceanMesh.position.y = -1.65 + Math.sin(state.timeSec * 1.2 + 0.6) * 0.22;
       }
+      if (this.oceanTex) {
+        this.oceanTex.offset.x = (state.timeSec * 0.014) % 1;
+        this.oceanTex.offset.y = (state.timeSec * 0.008) % 1;
+      }
+      if (this.bayWaterTex) {
+        this.bayWaterTex.offset.x = (state.timeSec * 0.022) % 1;
+        this.bayWaterTex.offset.y = Math.sin(state.timeSec * 0.5) * 0.025;
+      }
+      if (this.lighthouseBeaconPivot) {
+        this.lighthouseBeaconPivot.rotation.y = state.timeSec * 0.9;
+      }
 
-      // Animate Ships & Boats on Bay and Outer Sea
+      // Sync Multi-Car Drivable Train Pose
+      if (state.train && this.trainLocoGroup) {
+        this.trainLocoGroup.position.set(state.train.x, state.train.z, state.train.y);
+        this.trainLocoGroup.rotation.y = -state.train.angle;
+        for (let i = 0; i < this.trainCoachGroups.length; i++) {
+          const c = state.train.coaches[i];
+          if (c) {
+            this.trainCoachGroups[i].position.set(c.x, c.z, c.y);
+            this.trainCoachGroups[i].rotation.y = -c.angle;
+          }
+        }
+      }
+
+      // Animate Ships & Boats (1 Large + 1 Medium + 3 Small)
       for (const b of this.seaBoats) {
         if (b.mode === 'line') {
           const ping = (Math.sin(state.timeSec * b.speed + b.phase * 6.283) + 1) * 0.5;
@@ -1877,10 +2425,15 @@ export class ThreeWorldController {
           this.dynamicGroup.add(rig.group);
         }
         const rig = entry.rig;
-        let groundY = 0;
-        let slopePitch = 0;
-        let slopeRoll = 0;
-        if (!(v.isAircraft && v.z > 2)) {
+        let groundY = entry.cachedGroundY ?? 0;
+        let slopePitch = entry.cachedSlopePitch ?? 0;
+        let slopeRoll = entry.cachedSlopeRoll ?? 0;
+        const moved =
+          entry.lastX === undefined ||
+          Math.abs(v.x - entry.lastX) > 0.4 ||
+          Math.abs(v.y - (entry.lastY ?? 0)) > 0.4 ||
+          Math.abs(v.angle - (entry.lastAngle ?? 0)) > 0.02;
+        if (!(v.isAircraft && v.z > 2) && moved) {
           const ch = getTerrainHeight(v.x, v.y);
           const fwdX = Math.cos(v.angle);
           const fwdZ = Math.sin(v.angle);
@@ -1899,6 +2452,16 @@ export class ThreeWorldController {
           const across = slope.gx * rX + slope.gy * rZ;
           slopePitch = Math.max(-0.42, Math.min(0.42, Math.atan(along)));
           slopeRoll = Math.max(-0.35, Math.min(0.35, -Math.atan(across)));
+          entry.lastX = v.x;
+          entry.lastY = v.y;
+          entry.lastAngle = v.angle;
+          entry.cachedGroundY = groundY;
+          entry.cachedSlopePitch = slopePitch;
+          entry.cachedSlopeRoll = slopeRoll;
+        } else if (v.isAircraft && v.z > 2) {
+          groundY = 0;
+          slopePitch = 0;
+          slopeRoll = 0;
         }
         rig.group.position.set(v.x, groundY + (v.z || 0), v.y);
         rig.group.rotation.order = 'YXZ';
@@ -2185,11 +2748,16 @@ export class ThreeWorldController {
         }
       }
 
-      // Update Local Player & Weapon Visual
+      // Update Local Player & Weapon Visual (skip redundant child traversal when unchanged)
       const playerGroundY = getTerrainHeight(state.player.x, state.player.y);
       this.playerRig.group.visible = !state.player.inVehicle;
       const activeWep = state.player.selectedWeapon ?? 'yumruk';
-      setCharacterWeaponVisual(this.playerRig, activeWep, state.player.muzzleFlashTimer ?? 0);
+      const muzzleOn = (state.player.muzzleFlashTimer ?? 0) > 0;
+      const wepKey = `${activeWep}|${muzzleOn ? 1 : 0}|${this.playerRoleId}`;
+      if (wepKey !== this.lastWeaponKey) {
+        this.lastWeaponKey = wepKey;
+        setCharacterWeaponVisual(this.playerRig, activeWep, muzzleOn ? 0.08 : 0);
+      }
 
       if (!state.player.inVehicle) {
         const jumpLift = Math.max(0, state.player.z || 0);
@@ -2288,9 +2856,10 @@ export class ThreeWorldController {
         this.camera.updateProjectionMatrix();
       }
 
-      const dist = playerIsAircraft ? 138 : state.player.inVehicle ? 86 : 64;
+      const inTrain = Boolean(state.train?.occupiedByPlayer);
+      const dist = inTrain ? 155 : playerIsAircraft ? 138 : state.player.inVehicle ? 86 : 64;
       const targetY =
-        (playerIsAircraft ? state.player.z : playerGroundY + (state.player.z || 0)) +
+        (playerIsAircraft ? state.player.z : inTrain ? (state.train?.z ?? 0) + 18 : playerGroundY + (state.player.z || 0)) +
         (state.player.inVehicle ? 11 : 14);
       const horizDist = dist * Math.cos(state.cameraPitch);
       const camY = targetY + dist * Math.sin(state.cameraPitch);

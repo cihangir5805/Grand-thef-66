@@ -561,7 +561,7 @@ export function BuildingActivityModal({
             </div>
           </div>
           <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-200">
-            <strong>5 otomobil</strong>, <strong>3 motosiklet</strong> ve kiralandıktan sonra satın alınabilen <strong>New Holland / Massey Ferguson traktör &amp; biçerdöverler</strong> galeride!
+            <strong>5 otomobil</strong>, <strong>3 motosiklet</strong> ve kiralanıp satın alınabilen <strong>traktör &amp; biçerdöverler</strong>! Satın aldığın araç başka araç olmadan <strong>doğrudan Oto Galeri önünde</strong> teslim edilir.
           </div>
           <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
             {catalog.map((veh) => {
@@ -627,6 +627,7 @@ export function BuildingActivityModal({
                         onClick={() => {
                           soundEngine.playCashReward();
                           onPurchaseVehicle?.(veh.id, veh.price);
+                          onClose();
                         }}
                         className="rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-slate-950 disabled:opacity-35 hover:bg-amber-400"
                       >
@@ -639,6 +640,7 @@ export function BuildingActivityModal({
                       onClick={() => {
                         soundEngine.playCashReward();
                         onPurchaseVehicle?.(veh.id, veh.price);
+                        onClose();
                       }}
                       className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:opacity-35 hover:bg-amber-400"
                     >

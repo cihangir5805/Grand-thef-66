@@ -53,6 +53,23 @@ export const BAY_BOUNDS = {
   bridgeHalfW: 76,
 };
 
+// Tez Deniz Limanı & Tuzla (Coastal Harbor & Salt Pan on northwest bay edge)
+export const HARBOR_BOUNDS = {
+  xMin: 255,
+  xMax: 940,
+  yMin: 1965,
+  yMax: 2135,
+  pier1X: 390,
+  pier2X: 690,
+  pierEndY: 2215,
+  saltPanX: 280,
+  saltPanY: 1975,
+  saltPanW: 165,
+  saltPanH: 72,
+  lighthouseX: 265,
+  lighthouseY: 2075,
+};
+
 // Sacred Landmark: Kasaba Şehitliği (strictly kept clear of dirt roads)
 export const SEHITLIK_BOUNDS = {
   x: 1320,
@@ -240,6 +257,8 @@ export function isWaterAt(x: number, y: number): boolean {
     y <= BAY_BOUNDS.yMax
   ) {
     if (Math.abs(x - BAY_BOUNDS.bridgeX) <= BAY_BOUNDS.bridgeHalfW) return false;
+    // Allow walking/driving across west steel railway trestle bridge
+    if (Math.abs(x - 175) <= 34) return false;
     return true;
   }
   return false;
@@ -295,9 +314,24 @@ export function getTerrainHeight(x: number, y: number): number {
   if (Math.hypot(x - SEHITLIK_BOUNDS.x, y - SEHITLIK_BOUNDS.y) <= SEHITLIK_BOUNDS.radius + 35) {
     return 0;
   }
-  // Bay water & bridge
+  // Bay water & bridge (road bridge at x=1120 + west railway bridge at x=175)
   if (x <= BAY_BOUNDS.xMax && y >= BAY_BOUNDS.yMin && y <= BAY_BOUNDS.yMax) {
-    return Math.abs(x - BAY_BOUNDS.bridgeX) <= BAY_BOUNDS.bridgeHalfW ? 2.5 : -4;
+    if (Math.abs(x - BAY_BOUNDS.bridgeX) <= BAY_BOUNDS.bridgeHalfW) return 2.5;
+    if (Math.abs(x - 175) <= 44) return 4.5;
+    return -4;
+  }
+  // Level coastal harbor quay apron
+  if (x >= HARBOR_BOUNDS.xMin - 30 && x <= HARBOR_BOUNDS.xMax + 30 && y >= HARBOR_BOUNDS.yMin - 30 && y <= HARBOR_BOUNDS.yMax - 55) {
+    return 0;
+  }
+  // Level perimeter railway loop corridor so tracks never clip inside hills
+  if (
+    (Math.abs(y - 110) <= 68 && x >= 110 && x <= 6240) ||
+    (Math.abs(y - 5880) <= 68 && x >= 110 && x <= 6240) ||
+    (Math.abs(x - 175) <= 68 && y >= 100 && y <= 5950) ||
+    (Math.abs(x - 6160) <= 68 && y >= 100 && y <= 5950)
+  ) {
+    return 0;
   }
 
   const dxEast = Math.max(0, x - 4140);

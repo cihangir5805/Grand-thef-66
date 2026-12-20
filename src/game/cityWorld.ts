@@ -6,6 +6,7 @@ import {
   POWER_PLANT_BOUNDS,
   YEMEKSEPETI_BOUNDS,
   YENISEHIR_FIELDS,
+  HARBOR_BOUNDS,
   WORLD_SIZE,
   distanceToDirtRoad,
   getTerrainHeight,
@@ -15,6 +16,7 @@ import {
   isOnRunway,
   isWaterAt,
 } from './terrain';
+import { TRAIN_STATIONS, distanceToTrainTrack } from './trainSystem';
 import { AIRCRAFT, ROLES } from '../data/gameCatalog';
 import type {
   CityBuilding,
@@ -28,6 +30,20 @@ import type {
 } from '../types/game';
 
 export { AIRPORT_RUNWAY, ROAD_LINES_X, ROAD_LINES_Y, ROAD_WIDTH, WORLD_SIZE } from './terrain';
+
+/** Exclusive bay directly in front of Oto Galeri — only the player's purchased car spawns here */
+export const DEALERSHIP_FRONT_ZONE = {
+  xMin: 1560,
+  xMax: 1885,
+  yMin: 585,
+  yMax: 710,
+};
+
+export const DEALERSHIP_SPAWN_SPOT = {
+  x: 1720,
+  y: 652,
+  angle: 0,
+};
 
 export const CITY_LOCATIONS: InteractiveLocation[] = [
   {
@@ -304,6 +320,26 @@ export const CITY_LOCATIONS: InteractiveLocation[] = [
     actionText: 'Tarla İşi (Sürme/Ekim)',
     roleOwnerId: 'battal',
   },
+  {
+    id: 'loc_harbor',
+    name: 'Tez Deniz Limanı & Tuzla',
+    kind: 'harbor',
+    x: 540,
+    y: 2025,
+    radius: 105,
+    description: 'Tuzlu deniz kıyısındaki büyük yük gemisi, vapur ve 3 küçük teknenin demirlediği liman, deniz feneri ve tuz kurutma alanı.',
+    actionText: 'Liman & Tuzla Kontrolü',
+  },
+  ...TRAIN_STATIONS.map((st) => ({
+    id: `loc_${st.id}`,
+    name: st.name,
+    kind: 'train_station' as const,
+    x: st.x,
+    y: st.y,
+    radius: 120,
+    description: st.description,
+    actionText: 'Trene Bin / İstasyon',
+  })),
 ];
 
 export const CITY_BUILDINGS: CityBuilding[] = [
@@ -939,6 +975,23 @@ function generateWorldColliders(): WorldCollider[] {
         return false;
       }
     }
+    if (
+      x >= HARBOR_BOUNDS.xMin - 40 &&
+      x <= HARBOR_BOUNDS.xMax + 40 &&
+      y >= HARBOR_BOUNDS.yMin - 50 &&
+      y <= HARBOR_BOUNDS.pierEndY + 30
+    ) {
+      return false;
+    }
+    if (
+      x >= DEALERSHIP_FRONT_ZONE.xMin - 20 &&
+      x <= DEALERSHIP_FRONT_ZONE.xMax + 20 &&
+      y >= DEALERSHIP_FRONT_ZONE.yMin - 20 &&
+      y <= DEALERSHIP_FRONT_ZONE.yMax + 20
+    ) {
+      return false;
+    }
+    if (distanceToTrainTrack(x, y) < 92) return false;
     if (distanceToDirtRoad(x, y) < 82) return false;
     for (const b of CITY_BUILDINGS) {
       if (x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad) {
@@ -1143,8 +1196,8 @@ export function createInitialVehicles(
       id: 'veh_ix35_parked',
       type: 'ix35',
       isAircraft: false,
-      x: 1680,
-      y: 665,
+      x: 5365,
+      y: 4810,
       z: 0,
       pitch: 0,
       roll: 0,
@@ -1628,13 +1681,13 @@ export function createInitialVehicles(
       color: '#94A3B8',
       occupiedByPlayer: false,
     },
-    // 5 Featured Cars + 3 Superbikes across Merkez & Yenişehir
+    // 5 Featured Cars + 3 Superbikes (relocated away so Oto Galeri frontage stays 100% clear!)
     {
       id: 'veh_bmw_m3_dealer',
       type: 'bmw_m3',
       isAircraft: false,
-      x: 1785,
-      y: 665,
+      x: 5495,
+      y: 4810,
       z: 0,
       pitch: 0,
       roll: 0,
@@ -1687,8 +1740,8 @@ export function createInitialVehicles(
       id: 'veh_s1000rr_dealer',
       type: 'bmw_s1000rr',
       isAircraft: false,
-      x: 1625,
-      y: 665,
+      x: 5595,
+      y: 4810,
       z: 0,
       pitch: 0,
       roll: 0,
@@ -2076,7 +2129,7 @@ export function createInitialVehicles(
       id: 'traffic_4',
       type: 'sedan',
       isAircraft: false,
-      x: 1750,
+      x: 960,
       y: 720,
       z: 0,
       pitch: 0,

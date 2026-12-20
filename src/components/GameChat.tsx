@@ -28,6 +28,7 @@ interface GameChatProps {
   remoteMembers?: RoomMember[];
   playerPos?: { x: number; y: number };
   onSendRoomMessage?: (text: string) => void;
+  hidden?: boolean;
 }
 
 const MAX_VOICE_DISTANCE = 480;
@@ -68,6 +69,7 @@ export const GameChat: React.FC<GameChatProps> = ({
   remoteMembers = [],
   playerPos,
   onSendRoomMessage,
+  hidden = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [inputText, setInputText] = useState('');
@@ -75,16 +77,22 @@ export const GameChat: React.FC<GameChatProps> = ({
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [micLevel, setMicLevel] = useState(0);
   const [speechFeedback, setSpeechFeedback] = useState<string | null>(null);
+  const [interimText, setInterimText] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_BROADCASTS);
   const [lastMessageTicker, setLastMessageTicker] = useState<ChatMessage | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const recognitionRef = useRef<{ stop: () => void; start: () => void } | null>(null);
+  const isListeningRef = useRef(false);
+  const restartTimerRef = useRef<number | null>(null);
   const tickerTimerRef = useRef<number | null>(null);
+  const errorTimerRef = useRef<number | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const gainNodeRef = useRef<GainNode | null>(null);
   const levelRafRef = useRef<number | null>(null);
+  const micSessionRef = useRef(0);
+  const lastLevelUpdateRef = useRef(0);
 
   // Calculate nearby players and proximity-attenuated voice volumes
   const nearbyPlayers = useMemo(() => {
@@ -122,7 +130,10 @@ export const GameChat: React.FC<GameChatProps> = ({
   // Cleanup audio stream and recognition on unmount
   useEffect(() => {
     return () => {
+      isListeningRef.current = false;
+      if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
       if (tickerTimerRef.current) clearTimeout(tickerTimerRef.current);
+      if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
       if (levelRafRef.current) cancelAnimationFrame(levelRafRef.current);
       try {
         recognitionRef.current?.stop();
@@ -179,13 +190,20 @@ export const GameChat: React.FC<GameChatProps> = ({
   }, [isOpen, messages]);
 
   const stopMicrophone = () => {
+    micSessionRef.current += 1;
+    isListeningRef.current = false;
+    if (restartTimerRef.current) {
+      clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
     if (recognitionRef.current) {
+      const rec = recognitionRef.current;
+      recognitionRef.current = null;
       try {
-        recognitionRef.current.stop();
+        rec.stop();
       } catch {
         // ignore
       }
-      recognitionRef.current = null;
     }
     if (levelRafRef.current) {
       cancelAnimationFrame(levelRafRef.current);
@@ -201,65 +219,150 @@ export const GameChat: React.FC<GameChatProps> = ({
       gainNodeRef.current = null;
     }
     setMicLevel(0);
+    setInterimText('');
     setIsListening(false);
     setSpeechFeedback(null);
   };
 
+  const showTransientError = (msg: string) => {
+    setSpeechFeedback(msg);
+    if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = window.setTimeout(() => {
+      if (!isListeningRef.current) setSpeechFeedback(null);
+    }, 4000);
+  };
+
   const toggleMicrophone = async () => {
-    if (isListening) {
+    if (isListeningRef.current || isListening) {
       stopMicrophone();
       soundEngine.playClick();
       return;
     }
 
-    setIsListening(true);
-    setSpeechFeedback('Mikrofon açık — konuşun, bitince kapatın');
-    soundEngine.playCashReward();
-
-    // 1. Live microphone audio level meter + proximity gain attenuation pipeline
-    try {
-      if (navigator.mediaDevices?.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaStreamRef.current = stream;
-
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          const source = ctx.createMediaStreamSource(stream);
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 256;
-          const gainNode = ctx.createGain();
-          gainNode.gain.value = nearestGain;
-          // Keep monitoring local level silently without feedback echo to speakers
-          source.connect(gainNode);
-          gainNode.connect(analyser);
-
-          audioCtxRef.current = ctx;
-          gainNodeRef.current = gainNode;
-
-          const data = new Uint8Array(analyser.frequencyBinCount);
-          const tickLevel = () => {
-            if (!mediaStreamRef.current) return;
-            analyser.getByteFrequencyData(data);
-            let sum = 0;
-            for (let i = 0; i < data.length; i++) sum += data[i];
-            const avg = sum / data.length;
-            setMicLevel(Math.min(100, Math.round((avg / 95) * 100)));
-            levelRafRef.current = requestAnimationFrame(tickLevel);
-          };
-          tickLevel();
-        }
-      }
-    } catch {
-      setSpeechFeedback('Mikrofon izni verilmedi veya cihaz bulunamadı.');
-      setTimeout(() => setSpeechFeedback(null), 3000);
-      setIsListening(false);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showTransientError('Tarayıcı mikrofon erişimini desteklemiyor.');
       return;
     }
 
-    // 2. Turkish Speech-to-Text transcription into chat input
+    // Claim session synchronously BEFORE any await so rapid double-clicks can never leak dual streams
+    const sessionId = ++micSessionRef.current;
+    isListeningRef.current = true;
+    setIsListening(true);
+    setInterimText('');
+    setSpeechFeedback('Mikrofon açılıyor...');
+
+    // Create & unlock AudioContext inside click gesture so mobile/iframe never suspends it
+    let ctx: AudioContext | null = null;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        ctx = new AudioCtx();
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+      }
+    } catch {
+      ctx = null;
+    }
+
+    if (!isListeningRef.current || micSessionRef.current !== sessionId) {
+      ctx?.close().catch(() => {});
+      return;
+    }
+
+    // 1. Real microphone stream + live level meter + proximity gain attenuation node
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+
+      // Guard against user toggling OFF or starting a new session while permission prompt was open
+      if (!isListeningRef.current || micSessionRef.current !== sessionId) {
+        stream.getTracks().forEach((t) => t.stop());
+        ctx?.close().catch(() => {});
+        return;
+      }
+
+      // Auto-flip toggle OFF if the microphone is unplugged or revoked externally
+      stream.getAudioTracks().forEach((track) => {
+        track.addEventListener('ended', () => {
+          if (micSessionRef.current === sessionId && isListeningRef.current) {
+            stopMicrophone();
+            showTransientError('Mikrofon bağlantısı kesildi.');
+          }
+        });
+      });
+
+      mediaStreamRef.current = stream;
+      soundEngine.playClick();
+      setSpeechFeedback('Mikrofon AÇIK — konuşabilirsiniz (kapatmak için anahtara basın)');
+
+      if (ctx) {
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+        if (!isListeningRef.current || micSessionRef.current !== sessionId) {
+          stream.getTracks().forEach((t) => t.stop());
+          ctx.close().catch(() => {});
+          return;
+        }
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.65;
+        // Connect source DIRECTLY to analyser so own mic bar stays active even when far from players
+        source.connect(analyser);
+
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = nearestGain;
+        source.connect(gainNode);
+
+        audioCtxRef.current = ctx;
+        gainNodeRef.current = gainNode;
+
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const tickLevel = (now: number) => {
+          if (!isListeningRef.current || micSessionRef.current !== sessionId || !mediaStreamRef.current) return;
+          if (now - lastLevelUpdateRef.current >= 65) {
+            lastLevelUpdateRef.current = now;
+            analyser.getByteTimeDomainData(data);
+            let sumSq = 0;
+            for (let i = 0; i < data.length; i++) {
+              const v = (data[i] - 128) / 128;
+              sumSq += v * v;
+            }
+            const rms = Math.sqrt(sumSq / data.length);
+            setMicLevel(Math.min(100, Math.round(rms * 320)));
+          }
+          levelRafRef.current = requestAnimationFrame(tickLevel);
+        };
+        levelRafRef.current = requestAnimationFrame(tickLevel);
+      }
+    } catch (err) {
+      ctx?.close().catch(() => {});
+      if (micSessionRef.current !== sessionId) return;
+      isListeningRef.current = false;
+      setIsListening(false);
+      const errName = err && typeof err === 'object' && 'name' in err ? String((err as { name: unknown }).name) : '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        showTransientError('Mikrofon izni reddedildi — tarayıcı ayarlarından izin verin.');
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        showTransientError('Bağlı mikrofon bulunamadı.');
+      } else if (errName === 'NotReadableError') {
+        showTransientError('Mikrofon başka bir uygulama tarafından kullanılıyor.');
+      } else {
+        showTransientError('Mikrofon açılamadı, izinleri kontrol edin.');
+      }
+      return;
+    }
+
+    // 2. Continuous Turkish Speech-to-Text while toggle switch remains ON
     const w = window as unknown as {
       SpeechRecognition?: new () => {
         lang: string;
@@ -294,36 +397,62 @@ export const GameChat: React.FC<GameChatProps> = ({
       const recognition = new SpeechRecognition();
       recognition.lang = 'tr-TR';
       recognition.continuous = true;
-      recognition.interimResults = false;
+      recognition.interimResults = true;
       recognition.maxAlternatives = 1;
+
+      let fatalErr = false;
 
       recognition.onresult = (event) => {
         let finalText = '';
+        let liveInterim = '';
         for (let i = event.resultIndex; i < event.results.length; ++i) {
-          finalText += event.results[i][0].transcript;
+          const res = event.results[i];
+          const txt = (res[0]?.transcript ?? '').trim();
+          if (!txt) continue;
+          if (res.isFinal) {
+            finalText = finalText ? `${finalText} ${txt}` : txt;
+          } else {
+            liveInterim = liveInterim ? `${liveInterim} ${txt}` : txt;
+          }
         }
-        const clean = finalText.trim();
-        if (clean) {
-          setInputText((prev) => (prev ? `${prev} ${clean}` : clean).slice(0, 120));
+        setInterimText(liveInterim);
+        if (finalText) {
+          setInputText((prev) => (prev ? `${prev} ${finalText}` : finalText).slice(0, 120));
+          setInterimText('');
         }
       };
 
       recognition.onerror = (event) => {
-        if (event.error === 'not-allowed') {
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          fatalErr = true;
           stopMicrophone();
-          setSpeechFeedback('Mikrofon izni verilmedi.');
-          setTimeout(() => setSpeechFeedback(null), 3000);
+          showTransientError('Mikrofon konuşma tanıma izni verilmedi.');
+        } else if (event.error === 'audio-capture') {
+          fatalErr = true;
+          stopMicrophone();
+          showTransientError('Mikrofon sesi alınamadı.');
         }
       };
 
       recognition.onend = () => {
-        // Keep mic level active if user hasn't manually stopped
+        // Auto-restart recognition cleanly while toggle switch stays ON
+        if (isListeningRef.current && !fatalErr && recognitionRef.current === recognition) {
+          if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
+          restartTimerRef.current = window.setTimeout(() => {
+            if (!isListeningRef.current || recognitionRef.current !== recognition) return;
+            try {
+              recognition.start();
+            } catch {
+              // ignore if already started
+            }
+          }, 220);
+        }
       };
 
       recognitionRef.current = recognition;
       recognition.start();
     } catch {
-      // Audio level meter continues working even if SpeechRecognition fails
+      // Live mic audio stream + meter stay active even if SpeechRecognition isn't available
     }
   };
 
@@ -357,9 +486,11 @@ export const GameChat: React.FC<GameChatProps> = ({
     }
   };
 
+  if (hidden) return null;
+
   return (
     <>
-      {/* Minimized Chat Pill & Mic Quick Toggle (mid-left, no blur to avoid WebGL flicker) */}
+      {/* Minimized Chat Pill & Persistent Mic ON/OFF Toggle Switch (no blur to avoid WebGL flicker) */}
       {!isOpen && (
         <div className="fixed bottom-28 sm:bottom-32 left-2 sm:left-3 z-30 pointer-events-auto flex flex-col items-start gap-1">
           {lastMessageTicker && (
@@ -380,7 +511,13 @@ export const GameChat: React.FC<GameChatProps> = ({
             </div>
           )}
 
-          <div className="flex items-center gap-1">
+          {speechFeedback && !isListening && (
+            <div className="max-w-[220px] rounded-lg border border-rose-500/40 bg-rose-950/85 px-2 py-1 text-[9px] text-rose-200">
+              {speechFeedback}
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setIsOpen(true)}
@@ -396,16 +533,36 @@ export const GameChat: React.FC<GameChatProps> = ({
 
             <button
               type="button"
-              onClick={() => void toggleMicrophone()}
-              title={isListening ? 'Mikrofonu Kapat' : 'Mikrofonu Aç'}
+              role="switch"
+              aria-checked={isListening}
               aria-label={isListening ? 'Mikrofonu Kapat' : 'Mikrofonu Aç'}
-              className={`h-7 w-7 rounded-lg border flex items-center justify-center shadow-sm active:scale-95 transition-colors ${
+              onClick={() => void toggleMicrophone()}
+              className={`h-7 px-2 rounded-lg border flex items-center gap-1.5 shadow-sm active:scale-95 transition-colors ${
                 isListening
-                  ? 'border-rose-400/60 bg-rose-600/80 text-white'
-                  : 'border-white/10 bg-black/25 hover:bg-black/40 text-slate-200'
+                  ? 'border-emerald-400/70 bg-emerald-600/80 text-white'
+                  : 'border-white/15 bg-black/30 hover:bg-black/45 text-slate-200'
               }`}
             >
-              {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+              {isListening ? <Mic className="w-3 h-3" /> : <MicOff className="w-3 h-3 text-slate-400" />}
+              <span
+                className={`relative inline-flex h-3.5 w-6 items-center rounded-full transition-colors ${
+                  isListening ? 'bg-emerald-300/90' : 'bg-slate-600'
+                }`}
+              >
+                <span
+                  className={`inline-block h-2.5 w-2.5 transform rounded-full bg-slate-950 transition-transform ${
+                    isListening ? 'translate-x-3' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+              {isListening && (
+                <div className="w-8 h-1.5 rounded-full bg-black/40 overflow-hidden">
+                  <div
+                    className="h-full bg-white transition-all duration-75"
+                    style={{ width: `${Math.max(10, micLevel)}%` }}
+                  />
+                </div>
+              )}
             </button>
           </div>
         </div>
@@ -473,23 +630,56 @@ export const GameChat: React.FC<GameChatProps> = ({
             )}
           </div>
 
-          {/* Mic Active / Speech Feedback Bar */}
-          {(isListening || speechFeedback) && (
-            <div className="px-2.5 py-1 bg-amber-500/20 border-b border-amber-500/30 text-[9px] font-semibold text-amber-200 flex items-center gap-1.5">
-              <Mic className="w-3 h-3 text-amber-400 shrink-0" />
-              <span className="truncate flex-1">
-                {speechFeedback || 'Mikrofon açık'}
+          {/* Mic Toggle Switch & Live Speech Feedback Bar */}
+          <div
+            className={`px-2.5 py-1.5 border-b text-[9px] font-semibold flex items-center justify-between gap-2 ${
+              isListening
+                ? 'bg-emerald-950/60 border-emerald-500/35 text-emerald-200'
+                : speechFeedback
+                  ? 'bg-rose-950/60 border-rose-500/35 text-rose-200'
+                  : 'bg-black/25 border-white/5 text-slate-300'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              {isListening ? (
+                <Mic className="w-3 h-3 text-emerald-400 shrink-0" />
+              ) : (
+                <MicOff className="w-3 h-3 text-slate-400 shrink-0" />
+              )}
+              <span className="truncate">
+                {interimText
+                  ? `"${interimText}"`
+                  : speechFeedback || (isListening ? 'Mikrofon AÇIK' : 'Mikrofon KAPALI')}
               </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
               {isListening && (
-                <div className="w-12 h-1.5 rounded-full bg-black/50 overflow-hidden shrink-0">
+                <div className="w-10 h-1.5 rounded-full bg-black/50 overflow-hidden">
                   <div
                     className="h-full bg-emerald-400 transition-all duration-75"
                     style={{ width: `${Math.max(8, micLevel)}%` }}
                   />
                 </div>
               )}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isListening}
+                aria-label={isListening ? 'Mikrofonu Kapat' : 'Mikrofonu Aç'}
+                onClick={() => void toggleMicrophone()}
+                className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                  isListening ? 'bg-emerald-500' : 'bg-slate-600'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                    isListening ? 'translate-x-3.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
             </div>
-          )}
+          </div>
 
           {/* Messages Feed */}
           <div className="flex-1 p-2 overflow-y-auto space-y-1 text-[10px] text-slate-200">
@@ -554,16 +744,19 @@ export const GameChat: React.FC<GameChatProps> = ({
 
             <button
               type="button"
+              role="switch"
+              aria-checked={isListening}
               onClick={() => void toggleMicrophone()}
-              title={isListening ? 'Mikrofonu Kapat' : 'Mikrofonu Aç ve Konuş'}
+              title={isListening ? 'Mikrofonu Kapat' : 'Mikrofonu Aç'}
               aria-label={isListening ? 'Mikrofonu Kapat' : 'Mikrofonu Aç'}
-              className={`h-7 w-7 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+              className={`h-7 px-2 rounded-lg flex items-center gap-1 transition-colors shrink-0 text-[9px] font-bold ${
                 isListening
-                  ? 'bg-rose-600 text-white'
+                  ? 'bg-emerald-600 text-white'
                   : 'bg-white/10 hover:bg-white/20 text-slate-200'
               }`}
             >
-              {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+              {isListening ? <Mic className="w-3 h-3" /> : <MicOff className="w-3 h-3" />}
+              <span>{isListening ? 'AÇIK' : 'KAPALI'}</span>
             </button>
 
             <button

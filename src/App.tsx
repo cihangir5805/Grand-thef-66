@@ -579,15 +579,14 @@ function GameApp() {
             onOpenInventory={() => setShowInventory(true)}
             onExitToMenu={() => void handleExitFromCity()}
           />
-          {!isPaused && !showInventory && (
-            <GameChat
-              profile={profile}
-              roomEvents={roomEvents}
-              remoteMembers={roomMembers}
-              playerPos={{ x: hud.playerX ?? 1120, y: hud.playerY ?? 1220 }}
-              onSendRoomMessage={handleSendChatMessage}
-            />
-          )}
+          <GameChat
+            profile={profile}
+            roomEvents={roomEvents}
+            remoteMembers={roomMembers}
+            playerPos={{ x: hud.playerX ?? 1120, y: hud.playerY ?? 1220 }}
+            onSendRoomMessage={handleSendChatMessage}
+            hidden={isPaused || showInventory}
+          />
           {showInventory && (
             <InventoryModal
               inventory={profile.inventory ?? {}}

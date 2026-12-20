@@ -1,6 +1,7 @@
 import {
   CITY_BUILDINGS,
   CITY_LOCATIONS,
+  DEALERSHIP_SPAWN_SPOT,
   ROAD_LINES_X,
   ROAD_LINES_Y,
   ROAD_WIDTH,
@@ -15,6 +16,7 @@ import {
   AIRPORT_RUNWAY_CROSS,
   BAY_BOUNDS,
   DIRT_ROAD_POINTS,
+  HARBOR_BOUNDS,
   POWER_PLANT_BOUNDS,
   QUARRY_BOUNDS,
   SEHITLIK_BOUNDS,
@@ -24,6 +26,7 @@ import {
   YENISEHIR_ROAD_Y,
   getTerrainHeight,
 } from './terrain';
+import { TRAIN_STATIONS, TRAIN_TRACK_SAMPLES, type TrainState } from './trainSystem';
 import {
   getAircraftById,
   getRoleById,
@@ -87,6 +90,7 @@ export interface RenderState {
   activeMissionStep: MissionStep | null;
   nearLocationId: string | null;
   nearDoorId: string | null;
+  train?: TrainState;
   quality: GraphicsQuality;
   timeSec: number;
 }
@@ -144,7 +148,7 @@ export function renderIsometricWorld(
   ctx.save();
   ctx.translate(offsetX, offsetY);
 
-  drawGroundAndRoads(ctx, state.quality, state.timeSec, state.fieldStates);
+  drawGroundAndRoads(ctx, state.quality, state.timeSec, state.fieldStates, state.train);
   drawInteractiveZones(
     ctx,
     state.activeMissionStep,
@@ -623,9 +627,10 @@ function drawTopDownPerson(
 
 function drawGroundAndRoads(
   ctx: CanvasRenderingContext2D,
-  quality: GraphicsQuality,
+  _quality: GraphicsQuality,
   timeSec: number,
-  fieldStates?: FieldPlotState[]
+  fieldStates?: FieldPlotState[],
+  train?: TrainState
 ) {
   // Expansive Surrounding Sea (eliminates dark void outside the island)
   drawIsoQuad(ctx, -3200, -3200, WORLD_SIZE + 6400, WORLD_SIZE + 6400, '#0A3E63');
@@ -704,37 +709,50 @@ function drawGroundAndRoads(
   }
   ctx.restore();
 
+  // Salty Sea Bay with white sea-foam wave crests & crystalline salt sheen
   drawIsoQuad(
     ctx,
     BAY_BOUNDS.xMin,
     BAY_BOUNDS.yMin,
     BAY_BOUNDS.xMax - BAY_BOUNDS.xMin,
     BAY_BOUNDS.yMax - BAY_BOUNDS.yMin,
-    '#0B253A'
+    '#0B4164'
   );
-
-  if (quality === 'yuksek') {
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 5; i++) {
-      const wy = BAY_BOUNDS.yMin + 70 + i * 95;
-      const p1 = worldToIso(160 + Math.sin(timeSec + i) * 24, wy);
-      const p2 = worldToIso(2350, wy);
-      ctx.beginPath();
-      ctx.moveTo(p1.ix, p1.iy);
-      ctx.lineTo(p2.ix, p2.iy);
-      ctx.stroke();
-    }
+  ctx.strokeStyle = 'rgba(241, 248, 255, 0.32)';
+  ctx.lineWidth = 2.5;
+  for (let i = 0; i < 6; i++) {
+    const wy = BAY_BOUNDS.yMin + 45 + i * 82;
+    const p1 = worldToIso(120 + Math.sin(timeSec + i) * 32, wy);
+    const p2 = worldToIso(2380, wy);
+    ctx.beginPath();
+    ctx.moveTo(p1.ix, p1.iy);
+    ctx.lineTo(p2.ix, p2.iy);
+    ctx.stroke();
   }
+  // White salt-crust shoreline strips
+  drawIsoQuad(ctx, BAY_BOUNDS.xMin, BAY_BOUNDS.yMin, BAY_BOUNDS.xMax - BAY_BOUNDS.xMin, 14, 'rgba(244,249,255,0.55)');
+  drawIsoQuad(ctx, BAY_BOUNDS.xMin, BAY_BOUNDS.yMax - 14, BAY_BOUNDS.xMax - BAY_BOUNDS.xMin, 14, 'rgba(244,249,255,0.55)');
 
-  // Animated Boats & Ferries in the Bay and Surrounding Sea
+  // Coastal Harbor (Tez Deniz Limanı & Tuzla) + Piers + Salt Pan
+  drawIsoQuad(ctx, HARBOR_BOUNDS.xMin, HARBOR_BOUNDS.yMin, HARBOR_BOUNDS.xMax - HARBOR_BOUNDS.xMin, 115, '#64748B');
+  drawIsoQuad(ctx, HARBOR_BOUNDS.pier1X - 23, HARBOR_BOUNDS.yMin + 100, 46, HARBOR_BOUNDS.pierEndY - (HARBOR_BOUNDS.yMin + 100), '#785535');
+  drawIsoQuad(ctx, HARBOR_BOUNDS.pier2X - 23, HARBOR_BOUNDS.yMin + 100, 46, HARBOR_BOUNDS.pierEndY - (HARBOR_BOUNDS.yMin + 100), '#785535');
+  drawIsoQuad(ctx, HARBOR_BOUNDS.saltPanX, HARBOR_BOUNDS.saltPanY, HARBOR_BOUNDS.saltPanW, HARBOR_BOUNDS.saltPanH, '#DFF4FF');
+  // White salt crystal mounds
+  const saltMound = worldToIso(HARBOR_BOUNDS.saltPanX + 60, HARBOR_BOUNDS.saltPanY + 35);
+  ctx.fillStyle = '#F8FBFF';
+  ctx.beginPath();
+  ctx.arc(saltMound.ix, saltMound.iy, 14, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Exact Ship Fleet: 1 Large Cargo + 1 Medium Ferry + 3 Small Boats (Fishing, Speedboat, Tugboat)
   const drawBoat2D = (wx: number, wy: number, size: number, hullColor: string, deckColor: string) => {
     const bp = worldToIso(wx, wy);
     ctx.save();
     ctx.translate(bp.ix, bp.iy);
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
     ctx.beginPath();
-    ctx.ellipse(-size * 0.55, 2, size * 0.7, size * 0.25, 0, 0, Math.PI * 2);
+    ctx.ellipse(-size * 0.52, 2, size * 0.65, size * 0.24, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = hullColor;
     ctx.fillRect(-size * 0.5, -size * 0.22, size, size * 0.44);
@@ -742,11 +760,63 @@ function drawGroundAndRoads(
     ctx.fillRect(-size * 0.28, -size * 0.36, size * 0.56, size * 0.28);
     ctx.restore();
   };
-  drawBoat2D(580 + Math.sin(timeSec * 0.22) * 310, 2220, 42, '#F1F5F9', '#0369A1');
-  drawBoat2D(1750 + Math.cos(timeSec * 0.26) * 360, 2420, 24, '#1E40AF', '#F8FAFC');
-  drawBoat2D(-380, 3200 + Math.sin(timeSec * 0.12) * 1800, 62, '#1E293B', '#DC2626');
-  drawBoat2D(6780, 3400 + Math.cos(timeSec * 0.11) * 1700, 62, '#1E293B', '#D97706');
-  drawBoat2D(3200 + Math.sin(timeSec * 0.14) * 1800, 6820, 48, '#F1F5F9', '#F59E0B');
+  // 1 Large Container Ship
+  drawBoat2D(625 + Math.sin(timeSec * 0.14) * 210, 2435, 76, '#1E293B', '#DC2626');
+  // 1 Medium Turkish Vapur Ferry
+  drawBoat2D(1785 + Math.cos(timeSec * 0.2) * 340, 2305, 48, '#F1F5F9', '#0369A1');
+  // 3 Small Ships (Fishing, Speedboat, Tug)
+  drawBoat2D(435 + Math.sin(timeSec * 0.26) * 110, 2285, 24, '#1E40AF', '#F8FAFC');
+  drawBoat2D(770 + Math.cos(timeSec * 0.36) * 130, 2280, 19, '#F8FAFC', '#0284C7');
+  drawBoat2D(-180 + Math.cos(timeSec * 0.26) * 90, 2310 + Math.sin(timeSec * 0.26) * 95, 22, '#991B1B', '#F59E0B');
+
+  // Perimeter Railway Loop & 4 Stations
+  ctx.save();
+  ctx.strokeStyle = '#64748B';
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  TRAIN_TRACK_SAMPLES.forEach((smp, i) => {
+    const p = worldToIso(smp.x, smp.y);
+    if (i === 0) ctx.moveTo(p.ix, p.iy);
+    else ctx.lineTo(p.ix, p.iy);
+  });
+  ctx.closePath();
+  ctx.stroke();
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([12, 10]);
+  ctx.stroke();
+  ctx.restore();
+
+  for (const st of TRAIN_STATIONS) {
+    drawIsoQuad(ctx, st.x - 55, st.y - 24, 110, 48, '#991B1B');
+  }
+
+  // Exclusive Dealership Delivery Bay
+  drawIsoQuad(ctx, DEALERSHIP_SPAWN_SPOT.x - 55, DEALERSHIP_SPAWN_SPOT.y - 30, 110, 60, 'rgba(15,23,42,0.85)');
+
+  // Multi-Car Drivable Train in 2D
+  if (train) {
+    const drawCar2D = (tx: number, ty: number, tang: number, isLoco: boolean) => {
+      const tp = worldToIso(tx, ty);
+      ctx.save();
+      ctx.translate(tp.ix, tp.iy);
+      const isoAng = Math.atan2(
+        (Math.cos(tang) + Math.sin(tang)) * ISO_SCALE_Y,
+        (Math.cos(tang) - Math.sin(tang)) * ISO_SCALE_X
+      );
+      ctx.rotate(isoAng);
+      ctx.fillStyle = isLoco ? '#B91C1C' : '#E2E8F0';
+      ctx.fillRect(-34, -10, 68, 20);
+      ctx.fillStyle = isLoco ? '#FACC15' : '#B91C1C';
+      ctx.fillRect(isLoco ? 24 : -34, -10, isLoco ? 10 : 68, isLoco ? 20 : 5);
+      ctx.restore();
+    };
+    train.coaches.forEach((c) => drawCar2D(c.x, c.y, c.angle, false));
+    drawCar2D(train.x, train.y, train.angle, true);
+  }
+
+  // West Railway Bridge Deck
+  drawIsoQuad(ctx, 152, 2045, 46, 530, '#334155');
 
   drawIsoQuad(
     ctx,
@@ -830,11 +900,8 @@ function drawGroundAndRoads(
     drawIsoQuad(ctx, rx - half, YENISEHIR_BOUNDS.yMin, ROAD_WIDTH, YENISEHIR_BOUNDS.yMax - YENISEHIR_BOUNDS.yMin, '#12161F');
   }
 
-  // Step-by-Step Interactive Agricultural Crop Fields (Yenişehir + Battal Rural Farm)
-  const plotList = [
-    ...YENISEHIR_FIELDS.map((f, idx) => ({ id: `yeni_${idx}`, ...f })),
-    { id: 'rural_farm', x: 1500, y: 2840, w: 380, h: 250, crop: 'wheat' as const },
-  ];
+  // Step-by-Step Interactive Agricultural Crop Fields (Yenişehir 4 leveled plots only)
+  const plotList = YENISEHIR_FIELDS.map((f, idx) => ({ id: `yeni_${idx}`, ...f }));
   for (const f of plotList) {
     const fs = fieldStates?.find((s) => s.id === f.id);
     const phase = fs?.phase ?? (f.id === 'yeni_0' ? 'ready' : f.id === 'yeni_2' ? 'plowed' : f.id === 'yeni_3' ? 'sown' : 'idle');

@@ -522,7 +522,9 @@ export interface InteractiveLocation {
     | 'power_plant'
     | 'yenisehir'
     | 'yemeksepeti'
-    | 'field';
+    | 'field'
+    | 'train_station'
+    | 'harbor';
   x: number;
   y: number;
   radius: number;
