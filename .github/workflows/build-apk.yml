@@ -36,6 +36,26 @@ jobs:
       - name: Add Android platform
         run: npx cap add android
 
+      - name: Apply Grand Thef 66 launcher icon
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y librsvg2-bin
+          RES=android/app/src/main/res
+          mkdir -p "$RES/mipmap-mdpi" "$RES/mipmap-hdpi" "$RES/mipmap-xhdpi" "$RES/mipmap-xxhdpi" "$RES/mipmap-xxxhdpi" "$RES/mipmap-anydpi-v26" "$RES/values"
+          rsvg-convert -w 48 -h 48 public/icon.svg > "$RES/mipmap-mdpi/ic_launcher.png"
+          rsvg-convert -w 72 -h 72 public/icon.svg > "$RES/mipmap-hdpi/ic_launcher.png"
+          rsvg-convert -w 96 -h 96 public/icon.svg > "$RES/mipmap-xhdpi/ic_launcher.png"
+          rsvg-convert -w 144 -h 144 public/icon.svg > "$RES/mipmap-xxhdpi/ic_launcher.png"
+          rsvg-convert -w 192 -h 192 public/icon.svg > "$RES/mipmap-xxxhdpi/ic_launcher.png"
+          rsvg-convert -w 432 -h 432 public/icon.svg > "$RES/mipmap-xxxhdpi/ic_launcher_foreground.png"
+          cat > "$RES/values/ic_launcher_background.xml" <<'EOF'
+          <resources><color name="ic_launcher_background">#10101D</color></resources>
+          EOF
+          cat > "$RES/mipmap-anydpi-v26/ic_launcher.xml" <<'EOF'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/ic_launcher_background"/><foreground android:drawable="@mipmap/ic_launcher_foreground"/></adaptive-icon>
+          EOF
+          cp "$RES/mipmap-anydpi-v26/ic_launcher.xml" "$RES/mipmap-anydpi-v26/ic_launcher_round.xml"
+
       - name: Sync game into Android project
         run: npx cap sync android
 
