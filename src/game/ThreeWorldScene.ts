@@ -3,6 +3,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { SSRPass } from 'three/addons/postprocessing/SSRPass.js';
+import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   CITY_BUILDINGS,
@@ -207,6 +208,7 @@ export class ThreeWorldController {
   private ssrComposer?: EffectComposer;
   private ssrPass?: SSRPass;
   private ssrOutputPass?: OutputPass;
+  private motionBlurPass?: AfterimagePass;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private hemiLight: THREE.HemisphereLight;
@@ -408,6 +410,11 @@ export class ThreeWorldController {
       this.ssrPass.distanceAttenuation = true;
       this.ssrPass.fresnel = true;
       this.ssrComposer.addPass(this.ssrPass);
+
+      // Subtle temporal motion blur: only activated while the player is moving in a vehicle.
+      this.motionBlurPass = new AfterimagePass();
+      this.motionBlurPass.uniforms['damp'].value = 0;
+      this.ssrComposer.addPass(this.motionBlurPass);
 
       this.ssrOutputPass = new OutputPass();
       this.ssrComposer.addPass(this.ssrOutputPass);
@@ -3101,7 +3108,15 @@ export class ThreeWorldController {
       this.keyLight.target.position.set(snapX, snapY, snapZ);
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.motionBlurPass) {
+      const vehicleSpeed = state.player.inVehicle ? Math.abs(state.player.speed) : 0;
+      // No trails at low speed; blend a restrained afterimage at higher vehicle speeds.
+      const blurAmount = vehicleSpeed < 28 ? 0 : Math.min(0.88, 0.68 + (vehicleSpeed / 260) * 0.2);
+      this.motionBlurPass.uniforms['damp'].value = blurAmount;
+    }
+
+    if (this.ssrComposer) this.ssrComposer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   private scheduleNextTick() {
@@ -3152,6 +3167,7 @@ export class ThreeWorldController {
       }
     });
     this.ssrPass?.dispose();
+    this.motionBlurPass?.dispose();
     this.ssrOutputPass?.dispose();
     this.ssrComposer?.dispose();
     this.envRT.dispose();
