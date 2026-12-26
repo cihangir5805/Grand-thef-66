@@ -132,6 +132,7 @@ const _goldenSky = new THREE.Color(0xdc8c52);
 const _sunsetSky = new THREE.Color(0xb8523d);
 const _nightSky = new THREE.Color(0x0b121e);
 const _rainSky = new THREE.Color(0x283546);
+const _fogTint = new THREE.Color(0xd4deea);
 const _tempVec = new THREE.Vector3();
 const _tempVec2 = new THREE.Vector3();
 const _upVec = new THREE.Vector3(0, 1, 0);
@@ -2493,7 +2494,7 @@ export class ThreeWorldController {
       layer.mesh.position.z = state.player.y;
       layer.material.uniforms.uTime.value = state.timeSec + i * 17.0;
       layer.material.uniforms.uIntensity.value = fogStrength * (1.0 - i * 0.16);
-      layer.material.uniforms.uColor.value.copy(_skyColor).lerp(new THREE.Color(0xd4deea), 0.42);
+      layer.material.uniforms.uColor.value.copy(_skyColor).lerp(_fogTint, 0.42);
     }
 
     (this.scene.background as THREE.Color).copy(_skyColor);
