@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { SSRPass } from 'three/addons/postprocessing/SSRPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   CITY_BUILDINGS,
   CITY_LOCATIONS,
@@ -200,6 +204,9 @@ function detectSoftwareGl(gl: WebGLRenderingContext | WebGL2RenderingContext): b
 export class ThreeWorldController {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
+  private ssrComposer?: EffectComposer;
+  private ssrPass?: SSRPass;
+  private ssrOutputPass?: OutputPass;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private hemiLight: THREE.HemisphereLight;
@@ -320,6 +327,7 @@ export class ThreeWorldController {
     const maxDpr = this.isSoftwareGl ? 1 : quality === 'yuksek' ? 1.5 : 1.0;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(width, height);
+    this.ssrComposer?.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -379,6 +387,34 @@ export class ThreeWorldController {
     this.buildWeatherParticles();
     this.buildSkyCloudsAndFxPools();
     this.buildMissionBeacon();
+
+    // SSR is restricted to high-quality hardware and rendered at half resolution
+    // to keep the extra scene/depth/normal passes affordable on mobile GPUs.
+    if (!this.isSoftwareGl && quality === 'yuksek') {
+      this.ssrComposer = new EffectComposer(this.renderer);
+      this.ssrComposer.addPass(new RenderPass(this.scene, this.camera));
+
+      this.ssrPass = new SSRPass({
+        renderer: this.renderer,
+        scene: this.scene,
+        camera: this.camera,
+        width,
+        height,
+      });
+      this.ssrPass.output = SSRPass.OUTPUT.Default;
+      this.ssrPass.maxDistance = 0.12;
+      this.ssrPass.thickness = 0.018;
+      this.ssrPass.opacity = 0.72;
+      this.ssrPass.blur = true;
+      this.ssrPass.distanceAttenuation = true;
+      this.ssrPass.fresnel = true;
+      this.ssrComposer.addPass(this.ssrPass);
+
+      this.ssrOutputPass = new OutputPass();
+      this.ssrComposer.addPass(this.ssrOutputPass);
+      this.ssrComposer.setSize(width, height);
+      this.ssrComposer.setPixelRatio(0.5);
+    }
 
     const roleDef = getRoleById(initialRoleId);
     this.playerRoleId = roleDef.id;
@@ -2399,7 +2435,8 @@ export class ThreeWorldController {
     if (this.disposed) return;
     const state = this.lastState;
     if (!state) {
-      this.renderer.render(this.scene, this.camera);
+      if (this.ssrComposer) this.ssrComposer.render();
+    else this.renderer.render(this.scene, this.camera);
       return;
     }
 
@@ -3114,6 +3151,9 @@ export class ThreeWorldController {
         }
       }
     });
+    this.ssrPass?.dispose();
+    this.ssrOutputPass?.dispose();
+    this.ssrComposer?.dispose();
     this.envRT.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
