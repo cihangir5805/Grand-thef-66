@@ -1,24 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#171C26"/>
-      <stop offset="100%" stop-color="#0E1116"/>
-    </linearGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#F6C86E"/>
-      <stop offset="100%" stop-color="#C98A24"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="108" fill="url(#bg)"/>
-  <rect x="20" y="20" width="472" height="472" rx="92" fill="none" stroke="url(#gold)" stroke-width="6" stroke-opacity="0.65"/>
-  <!-- Skyline silhouettes -->
-  <path d="M72 344V204h44v-36h48v176H72zm104 0V140h54v48h36v156H176zm104 0V116h58v64h44v164H280zm112 0V188h48v156h-48z" fill="#232B3A"/>
-  <!-- Stylized street horizon -->
-  <path d="M56 344h400l-34 72H90l-34-72z" fill="#0A0D12"/>
-  <path d="M256 344v72" stroke="#E5A93C" stroke-width="6" stroke-dasharray="12 10"/>
-  <!-- Stylized geometric crown & car silhouette -->
-  <path d="M168 256l28-36 60 22 60-22 28 36-16 26H184l-16-26z" fill="url(#gold)"/>
-  <path d="M140 318c8-22 26-34 52-34h128c26 0 44 12 52 34l10 26H130l10-26z" fill="#1E2532" stroke="#E5A93C" stroke-width="5"/>
-  <rect x="164" y="314" width="38" height="12" rx="4" fill="#F6C86E"/>
-  <rect x="310" y="314" width="38" height="12" rx="4" fill="#F6C86E"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#7629A8"/><stop offset=".48" stop-color="#F04491"/><stop offset="1" stop-color="#FFAD52"/></linearGradient>
+ <linearGradient id="neon" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#FF65D5"/><stop offset="1" stop-color="#A900FF"/></linearGradient>
+ <linearGradient id="car" x2="0" y2="1"><stop stop-color="#4B526B"/><stop offset="1" stop-color="#090D18"/></linearGradient>
+</defs>
+<rect width="512" height="512" rx="112" fill="#10101D"/>
+<clipPath id="clip"><rect x="18" y="18" width="476" height="476" rx="100"/></clipPath>
+<g clip-path="url(#clip)">
+ <rect x="18" y="18" width="476" height="476" fill="url(#sky)"/>
+ <circle cx="110" cy="310" r="72" fill="#FFD078" opacity=".85"/>
+ <path d="M18 322h476v172H18z" fill="#17172B"/>
+ <path d="M55 322V190h40v-42h43v174zm100 0V128h50v52h30v142zm88 0V174h40v-74h52v222zm112 0V206h38v-52h48v168z" fill="#34254B" opacity=".9"/>
+ <path d="M18 352h476M18 384h476" stroke="#F98CB6" stroke-opacity=".35" stroke-width="4"/>
+ <path d="M48 320q42-28 74-4l22 22M390 316q36-34 76-7" fill="none" stroke="#171326" stroke-width="12"/>
+ <path d="M92 404l28-52q12-22 40-25l160-7q36 0 58 26l44 58-14 37H104z" fill="url(#car)" stroke="#F9A5C8" stroke-width="5"/>
+ <path d="M168 333l-28 46h218l-37-46q-12-13-31-13H194q-17 0-26 13z" fill="#252B45" stroke="#AAB4D2" stroke-width="4"/>
+ <path d="M112 405h72M328 405h76" stroke="#FF315E" stroke-width="13" stroke-linecap="round"/>
+ <path d="M128 452h256" stroke="#FF4D87" stroke-width="4" opacity=".65"/>
+ <text x="256" y="105" text-anchor="middle" font-family="Arial,sans-serif" font-size="39" font-weight="900" fill="#fff" stroke="#21172E" stroke-width="5" paint-order="stroke">GRAND THEFT</text>
+ <text x="256" y="163" text-anchor="middle" font-family="Arial,sans-serif" font-size="56" font-weight="900" fill="#fff" stroke="#21172E" stroke-width="7" paint-order="stroke">AUTO</text>
+ <text x="256" y="280" text-anchor="middle" font-family="Arial,sans-serif" font-size="132" font-weight="900" font-style="italic" fill="url(#neon)" stroke="#35123F" stroke-width="9" paint-order="stroke">66</text>
+ <path d="M120 292q136 24 272 0" fill="none" stroke="#FF65D5" stroke-width="8" stroke-linecap="round"/>
+</g></svg>
