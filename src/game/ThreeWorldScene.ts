@@ -34,6 +34,7 @@ import {
   getTerrainHeight,
   getTerrainSlope,
   getTerrainSurface,
+  fractalNoise2D,
 } from './terrain';
 import {
   TRAIN_BRIDGE_Y,
