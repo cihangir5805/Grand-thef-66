@@ -327,7 +327,6 @@ export class ThreeWorldController {
     const maxDpr = this.isSoftwareGl ? 1 : quality === 'yuksek' ? 1.5 : 1.0;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(width, height);
-    this.ssrComposer?.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -442,6 +441,7 @@ export class ThreeWorldController {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    this.ssrComposer?.setSize(width, height);
   };
 
   private buildTerrainAndRoads() {
