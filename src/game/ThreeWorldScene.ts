@@ -260,6 +260,7 @@ export class ThreeWorldController {
   private particlePool: THREE.Mesh[] = [];
   private fresnelScanFrames = 0;
   private fresnelMaterials = new WeakSet<THREE.Material>();
+  private fogVolumeLayers: Array<{ mesh: THREE.Mesh; material: THREE.ShaderMaterial }> = [];
 
   private playerRig: CharacterRig;
   private playerRoleId = '';
@@ -390,6 +391,8 @@ export class ThreeWorldController {
     this.buildWeatherParticles();
     this.buildSkyCloudsAndFxPools();
     this.buildMissionBeacon();
+    // Layered procedural fog is enabled only on real high-quality GPUs.
+    if (!this.isSoftwareGl && quality === 'yuksek') this.buildVolumetricFog();
 
     // SSR is restricted to high-quality hardware and rendered at half resolution
     // to keep the extra scene/depth/normal passes affordable on mobile GPUs.
@@ -2382,6 +2385,65 @@ export class ThreeWorldController {
     this.lastState = state;
   }
 
+  private buildVolumetricFog() {
+    const vertexShader = `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `;
+    const fragmentShader = `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+      }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+                   mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      void main() {
+        vec2 p = vUv * 5.0;
+        float n = noise(p + vec2(uTime * 0.018, -uTime * 0.011));
+        n = n * 0.62 + noise(p * 2.1 - uTime * 0.012) * 0.38;
+        float edge = smoothstep(0.02, 0.28, vUv.y) * (1.0 - smoothstep(0.72, 0.98, vUv.y));
+        float wisps = smoothstep(0.28, 0.82, n);
+        float alpha = wisps * edge * uIntensity * 0.19;
+        gl_FragColor = vec4(uColor, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `;
+    const heights = [7, 18, 31];
+    for (let i = 0; i < heights.length; i++) {
+      const material = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uIntensity: { value: 0 },
+          uColor: { value: new THREE.Color(0xb8c7d8) },
+        },
+        vertexShader,
+        fragmentShader,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.NormalBlending,
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1500, 1500), material);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = heights[i];
+      mesh.renderOrder = 2 + i;
+      this.scene.add(mesh);
+      this.fogVolumeLayers.push({ mesh, material });
+    }
+  }
+
   private updateAtmosphere(state: ThreeWorldSyncState, dt: number) {
     const t = state.timeOfDay;
     const sunAngle = ((t - 6) / 24) * Math.PI * 2;
@@ -2419,6 +2481,19 @@ export class ThreeWorldController {
     } else {
       this.fogExp.density = 0.00031;
       this.rainPoints.visible = false;
+    }
+
+    const fogStrength =
+      state.weather === 'sisli' ? 1.0 :
+      state.weather === 'yagmurlu' ? 0.68 :
+      sunElev < -0.12 ? 0.34 : sunElev < 0.12 ? 0.48 : 0.16;
+    for (let i = 0; i < this.fogVolumeLayers.length; i++) {
+      const layer = this.fogVolumeLayers[i];
+      layer.mesh.position.x = state.player.x;
+      layer.mesh.position.z = state.player.y;
+      layer.material.uniforms.uTime.value = state.timeSec + i * 17.0;
+      layer.material.uniforms.uIntensity.value = fogStrength * (1.0 - i * 0.16);
+      layer.material.uniforms.uColor.value.copy(_skyColor).lerp(new THREE.Color(0xd4deea), 0.42);
     }
 
     (this.scene.background as THREE.Color).copy(_skyColor);
@@ -2482,6 +2557,7 @@ export class ThreeWorldController {
       this.missionBeacon.visible = false;
       this.rainPoints.visible = false;
       this.interiorGroup.visible = true;
+      for (const layer of this.fogVolumeLayers) layer.mesh.visible = false;
 
       this.loadInterior3D(state.activeInterior);
       (this.scene.background as THREE.Color).setHex(0x090d14);
@@ -2549,6 +2625,7 @@ export class ThreeWorldController {
       this.cityGroup.visible = true;
       this.dynamicGroup.visible = true;
       this.interiorGroup.visible = false;
+      for (const layer of this.fogVolumeLayers) layer.mesh.visible = true;
 
       this.updateAtmosphere(state, dt);
       this.waterMesh.position.y = -0.8 + Math.sin(state.timeSec * 1.6) * 0.2;
