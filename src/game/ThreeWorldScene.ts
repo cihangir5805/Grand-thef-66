@@ -5,6 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { SSRPass } from 'three/addons/postprocessing/SSRPass.js';
 import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
   CITY_BUILDINGS,
   CITY_LOCATIONS,
@@ -210,6 +211,7 @@ export class ThreeWorldController {
   private ssrPass?: SSRPass;
   private ssrOutputPass?: OutputPass;
   private motionBlurPass?: AfterimagePass;
+  private emissiveBloomPass?: UnrealBloomPass;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private hemiLight: THREE.HemisphereLight;
@@ -422,6 +424,15 @@ export class ThreeWorldController {
       this.motionBlurPass.uniforms['damp'].value = 0;
       this.ssrComposer.addPass(this.motionBlurPass);
 
+      // Restrained emissive bloom: bright lamps, beacons and emissive details glow softly.
+      this.emissiveBloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
+        0.42,
+        0.34,
+        0.82
+      );
+      this.ssrComposer.addPass(this.emissiveBloomPass);
+
       this.ssrOutputPass = new OutputPass();
       this.ssrComposer.addPass(this.ssrOutputPass);
       this.ssrComposer.setSize(width, height);
@@ -455,6 +466,7 @@ export class ThreeWorldController {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
     this.ssrComposer?.setSize(width, height);
+    this.emissiveBloomPass?.setSize(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5)));
   };
 
   private buildTerrainAndRoads() {
@@ -3276,6 +3288,7 @@ export class ThreeWorldController {
     });
     this.ssrPass?.dispose();
     this.motionBlurPass?.dispose();
+    this.emissiveBloomPass?.dispose();
     this.ssrOutputPass?.dispose();
     this.ssrComposer?.dispose();
     this.envRT.dispose();
