@@ -264,6 +264,45 @@ export function isWaterAt(x: number, y: number): boolean {
   return false;
 }
 
+// Deterministic 2D value noise with smooth interpolation. No runtime dependency or random state.
+function hashNoise2D(x: number, y: number): number {
+  let n = Math.imul(x, 374761393) + Math.imul(y, 668265263);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function smoothNoise(t: number): number {
+  return t * t * (3 - 2 * t);
+}
+
+function valueNoise2D(x: number, y: number): number {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const tx = smoothNoise(x - x0);
+  const ty = smoothNoise(y - y0);
+  const a = hashNoise2D(x0, y0);
+  const b = hashNoise2D(x0 + 1, y0);
+  const c = hashNoise2D(x0, y0 + 1);
+  const d = hashNoise2D(x0 + 1, y0 + 1);
+  const top = a + (b - a) * tx;
+  const bottom = c + (d - c) * tx;
+  return top + (bottom - top) * ty;
+}
+
+function fractalNoise2D(x: number, y: number, octaves = 4): number {
+  let amplitude = 0.5;
+  let frequency = 1;
+  let total = 0;
+  let weight = 0;
+  for (let octave = 0; octave < octaves; octave++) {
+    total += valueNoise2D(x * frequency, y * frequency) * amplitude;
+    weight += amplitude;
+    frequency *= 2;
+    amplitude *= 0.5;
+  }
+  return total / weight;
+}
+
 /**
  * Deterministic terrain elevation: flat in Merkez, Airport, Industrial Highway, Quarry, Power Plant,
  * Yenişehir 2nd city, and Kasaba Şehitliği; gentle plateaus at rural farms & workshops;
@@ -370,10 +409,12 @@ export function getTerrainHeight(x: number, y: number): number {
   }
   const flatBlend = Math.min(1, corridorClearX, yeniClear, sehitlikClear, farmClear, quarryClear, fieldClear);
 
-  const ridge1 = Math.sin(x * 0.0028 + 0.4) * Math.cos(y * 0.0025 - 0.3);
-  const ridge2 = Math.sin(x * 0.0061 - y * 0.0049) * 0.45;
-  const valley = Math.cos((x + y) * 0.0018) * 0.5 + 0.5;
-  const baseHills = 36 + ridge1 * 68 + ridge2 * 38 + valley * 54;
+  // Multi-octave procedural noise creates broad hills, smaller ridges and natural variation.
+  // Coordinates are world-space and deterministic, so every client sees the same terrain.
+  const broad = fractalNoise2D(x * 0.0017 + 41.3, y * 0.0017 - 17.8, 4);
+  const detail = fractalNoise2D(x * 0.0062 - 9.1, y * 0.0062 + 63.7, 3);
+  const ridge = 1 - Math.abs(valueNoise2D(x * 0.0024 + 120.5, y * 0.0024 - 88.2) * 2 - 1);
+  const baseHills = 18 + broad * 112 + detail * 30 + ridge * 26;
 
   const roadDist = distanceToDirtRoad(x, y);
   const roadSmooth = roadDist < 95 ? Math.max(0.35, roadDist / 95) : 1;
