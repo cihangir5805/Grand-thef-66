@@ -408,6 +408,63 @@ export class ThreeWorldController {
   };
 
   private buildTerrainAndRoads() {
+    // Generate a compact tangent-space normal map from the same deterministic height field.
+    // It adds fine lighting detail without increasing terrain mesh vertices.
+    const createTerrainNormalMap = (): THREE.CanvasTexture => {
+      const size = 256;
+      const sampleStep = 8;
+      const strength = 1.65;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Unable to create terrain normal-map canvas context');
+
+      const image = context.createImageData(size, size);
+      for (let py = 0; py < size; py++) {
+        const v = 1 - py / (size - 1);
+        const wz = (1 - v) * WORLD_SIZE;
+        for (let px = 0; px < size; px++) {
+          const wx = (px / (size - 1)) * WORLD_SIZE;
+          const dHdx =
+            (getTerrainHeight(wx + sampleStep, wz) -
+              getTerrainHeight(wx - sampleStep, wz)) /
+            (sampleStep * 2);
+          const dHdz =
+            (getTerrainHeight(wx, wz + sampleStep) -
+              getTerrainHeight(wx, wz - sampleStep)) /
+            (sampleStep * 2);
+
+          // PlaneGeometry is rotated -90° around X: tangent +V points toward -Z.
+          let nx = -dHdx * strength;
+          let ny = dHdz * strength;
+          let nz = 1;
+          const invLength = 1 / Math.hypot(nx, ny, nz);
+          nx *= invLength;
+          ny *= invLength;
+          nz *= invLength;
+
+          const index = (py * size + px) * 4;
+          image.data[index] = Math.round((nx * 0.5 + 0.5) * 255);
+          image.data[index + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+          image.data[index + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+          image.data[index + 3] = 255;
+        }
+      }
+
+      context.putImageData(image, 0, 0);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.NoColorSpace;
+      texture.wrapS = THREE.ClampToEdgeWrapping;
+      texture.wrapT = THREE.ClampToEdgeWrapping;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.generateMipmaps = true;
+      texture.needsUpdate = true;
+      return texture;
+    };
+
+    const terrainNormalMap = createTerrainNormalMap();
     const segs = 96;
     const terrainGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, segs, segs);
     terrainGeo.rotateX(-Math.PI * 0.5);
@@ -459,7 +516,13 @@ export class ThreeWorldController {
 
     const terrainMesh = new THREE.Mesh(
       terrainGeo,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.04 })
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.9,
+        metalness: 0.04,
+        normalMap: terrainNormalMap,
+        normalScale: new THREE.Vector2(0.42, 0.42),
+      })
     );
     terrainMesh.position.set(WORLD_SIZE * 0.5, 0, WORLD_SIZE * 0.5);
     terrainMesh.receiveShadow = true;
