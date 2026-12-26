@@ -324,7 +324,8 @@ export class ThreeWorldController {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && quality === 'yuksek';
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Softer shadow edges on supported high-quality devices; low/software modes stay unchanged.
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -359,7 +360,7 @@ export class ThreeWorldController {
       this.keyLight.shadow.camera.near = 40;
       this.keyLight.shadow.camera.far = 1150;
       this.keyLight.shadow.bias = -0.0005;
-      this.keyLight.shadow.normalBias = 0.05;
+      this.keyLight.shadow.normalBias = 0.035;
     }
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
