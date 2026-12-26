@@ -258,6 +258,8 @@ export class ThreeWorldController {
   private rainPoints!: THREE.Points;
   private tracerPool: THREE.Mesh[] = [];
   private particlePool: THREE.Mesh[] = [];
+  private fresnelScanFrames = 0;
+  private fresnelMaterials = new WeakSet<THREE.Material>();
 
   private playerRig: CharacterRig;
   private playerRoleId = '';
@@ -2438,6 +2440,31 @@ export class ThreeWorldController {
     }
   }
 
+  private applyFresnelRimLight() {
+    this.scene.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (!(material instanceof THREE.MeshStandardMaterial) || this.fresnelMaterials.has(material)) continue;
+        this.fresnelMaterials.add(material);
+        const previousCompile = material.onBeforeCompile;
+        material.onBeforeCompile = (shader, renderer) => {
+          previousCompile.call(material, shader, renderer);
+          shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <lights_fragment_end>',
+            `#include <lights_fragment_end>
+              float rimFacing = 1.0 - max(dot(normalize(normal), normalize(vViewPosition)), 0.0);
+              float rimStrength = pow(rimFacing, 3.0) * 0.22;
+              vec3 rimTint = mix(vec3(0.24, 0.48, 0.78), vec3(0.68, 0.82, 1.0), rimFacing);
+              outgoingLight += rimTint * rimStrength;`
+          );
+        };
+        material.customProgramCacheKey = () => 'fresnel-rim-light-v1';
+        material.needsUpdate = true;
+      }
+    });
+  }
+
   private renderFrame(dt: number) {
     if (this.disposed) return;
     const state = this.lastState;
@@ -3107,6 +3134,9 @@ export class ThreeWorldController {
       this.keyLight.position.set(snapX + 280, snapY + 460, snapZ + 240);
       this.keyLight.target.position.set(snapX, snapY, snapZ);
     }
+
+    // Scan periodically so newly spawned vehicles, NPCs and props receive the rim shader.
+    if (++this.fresnelScanFrames % 30 === 0) this.applyFresnelRimLight();
 
     if (this.motionBlurPass) {
       const vehicleSpeed = state.player.inVehicle ? Math.abs(state.player.speed) : 0;
