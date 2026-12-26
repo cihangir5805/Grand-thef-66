@@ -331,7 +331,9 @@ export class ThreeWorldController {
     // allocate large render targets at once. Keep the main scene detailed, but
     // reserve the expensive desktop post-processing pipeline for larger devices.
     const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-    const useHighEndEffects = !this.isSoftwareGl && !isMobileDevice && quality === 'yuksek';
+    const useHighEndEffects = !this.isSoftwareGl && quality === 'yuksek';
+    const useVolumetricFog = useHighEndEffects && !isMobileDevice;
+    const usePostProcessing = useHighEndEffects;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: useHighEndEffects,
@@ -345,7 +347,7 @@ export class ThreeWorldController {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !isMobileDevice && quality === 'yuksek';
+    this.renderer.shadowMap.enabled = useHighEndEffects;
     // Softer shadow edges on supported high-quality devices; low/software modes stay unchanged.
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
@@ -373,7 +375,7 @@ export class ThreeWorldController {
     this.keyLight.position.set(1400, 480, 1300);
     if (this.renderer.shadowMap.enabled) {
       this.keyLight.castShadow = true;
-      this.keyLight.shadow.mapSize.set(1024, 1024);
+      this.keyLight.shadow.mapSize.set(isMobileDevice ? 512 : 1024, isMobileDevice ? 512 : 1024);
       const d = 380;
       this.keyLight.shadow.camera.left = -d;
       this.keyLight.shadow.camera.right = d;
@@ -402,11 +404,11 @@ export class ThreeWorldController {
     this.buildSkyCloudsAndFxPools();
     this.buildMissionBeacon();
     // Layered procedural fog is enabled only on real high-quality GPUs.
-    if (useHighEndEffects) this.buildVolumetricFog();
+    if (useVolumetricFog) this.buildVolumetricFog();
 
     // SSR is restricted to high-quality hardware and rendered at half resolution
     // to keep the extra scene/depth/normal passes affordable on mobile GPUs.
-    if (useHighEndEffects) {
+    if (usePostProcessing) {
       this.ssrComposer = new EffectComposer(this.renderer);
       this.ssrComposer.addPass(new RenderPass(this.scene, this.camera));
 
@@ -443,7 +445,7 @@ export class ThreeWorldController {
       this.ssrOutputPass = new OutputPass();
       this.ssrComposer.addPass(this.ssrOutputPass);
       this.ssrComposer.setSize(width, height);
-      this.ssrComposer.setPixelRatio(0.5);
+      this.ssrComposer.setPixelRatio(isMobileDevice ? 0.35 : 0.5);
     }
 
     const roleDef = getRoleById(initialRoleId);
