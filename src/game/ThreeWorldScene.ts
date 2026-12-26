@@ -303,6 +303,8 @@ export class ThreeWorldController {
 
   private loadedInteriorId: string | null = null;
   private isSoftwareGl = false;
+  private isMobileDevice = false;
+  private contextLost = false;
   private disposed = false;
   private rafId = 0;
   private timerId = 0;
@@ -330,7 +332,8 @@ export class ThreeWorldController {
     // Mobile GPUs can lose the WebGL context when several full-screen effects
     // allocate large render targets at once. Keep the main scene detailed, but
     // reserve the expensive desktop post-processing pipeline for larger devices.
-    const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    this.isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const isMobileDevice = this.isMobileDevice;
     const useHighEndEffects = !this.isSoftwareGl && quality === 'yuksek';
     const useVolumetricFog = useHighEndEffects && !isMobileDevice;
     const usePostProcessing = useHighEndEffects;
@@ -458,6 +461,7 @@ export class ThreeWorldController {
     this.interiorGroup.add(this.interiorPlayerRig.group);
 
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
     window.addEventListener('resize', this.handleResize);
 
     this.scheduleNextTick();
@@ -465,6 +469,18 @@ export class ThreeWorldController {
 
   private handleContextLost = (e: Event) => {
     e.preventDefault();
+    this.contextLost = true;
+  };
+
+  private handleContextRestored = () => {
+    if (this.disposed) return;
+    this.contextLost = false;
+    this.renderer.resetState();
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    this.renderer.setSize(width, height);
+    this.ssrComposer?.setSize(width, height);
+    this.emissiveBloomPass?.setSize(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5)));
   };
 
   public handleResize = () => {
@@ -3256,16 +3272,18 @@ export class ThreeWorldController {
       const dt = Math.min(0.035, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
-      this.renderFrame(dt);
+      // A lost WebGL context must not receive more draw calls. Wait for the browser
+      // to restore it, then resume with freshly sized render targets.
+      if (!this.contextLost) this.renderFrame(dt);
 
-      if (this.isSoftwareGl) {
+      if (this.isSoftwareGl || this.isMobileDevice) {
         const gl = this.renderer.getContext() as WebGL2RenderingContext;
         if (typeof gl.fenceSync === 'function') {
           const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
           gl.flush();
           if (sync) gl.deleteSync(sync);
         }
-        this.timerId = window.setTimeout(step, 45);
+        this.timerId = window.setTimeout(step, this.isMobileDevice ? 33 : 45);
       } else {
         this.rafId = window.requestAnimationFrame(step);
       }
@@ -3284,6 +3302,7 @@ export class ThreeWorldController {
     if (this.timerId) window.clearTimeout(this.timerId);
     window.removeEventListener('resize', this.handleResize);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
