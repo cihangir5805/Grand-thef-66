@@ -327,19 +327,25 @@ export class ThreeWorldController {
       probeGl.getExtension('WEBGL_lose_context')?.loseContext();
     }
 
+    // Mobile GPUs can lose the WebGL context when several full-screen effects
+    // allocate large render targets at once. Keep the main scene detailed, but
+    // reserve the expensive desktop post-processing pipeline for larger devices.
+    const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const useHighEndEffects = !this.isSoftwareGl && !isMobileDevice && quality === 'yuksek';
+
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && quality === 'yuksek',
+      antialias: useHighEndEffects,
       powerPreference: 'high-performance',
       stencil: false,
     });
 
-    const maxDpr = this.isSoftwareGl ? 1 : quality === 'yuksek' ? 1.5 : 1.0;
+    const maxDpr = this.isSoftwareGl ? 1 : isMobileDevice ? 1 : quality === 'yuksek' ? 1.5 : 1.0;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && quality === 'yuksek';
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !isMobileDevice && quality === 'yuksek';
     // Softer shadow edges on supported high-quality devices; low/software modes stay unchanged.
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
@@ -396,11 +402,11 @@ export class ThreeWorldController {
     this.buildSkyCloudsAndFxPools();
     this.buildMissionBeacon();
     // Layered procedural fog is enabled only on real high-quality GPUs.
-    if (!this.isSoftwareGl && quality === 'yuksek') this.buildVolumetricFog();
+    if (useHighEndEffects) this.buildVolumetricFog();
 
     // SSR is restricted to high-quality hardware and rendered at half resolution
     // to keep the extra scene/depth/normal passes affordable on mobile GPUs.
-    if (!this.isSoftwareGl && quality === 'yuksek') {
+    if (useHighEndEffects) {
       this.ssrComposer = new EffectComposer(this.renderer);
       this.ssrComposer.addPass(new RenderPass(this.scene, this.camera));
 
