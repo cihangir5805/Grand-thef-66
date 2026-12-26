@@ -344,7 +344,7 @@ export class ThreeWorldController {
       stencil: false,
     });
 
-    const maxDpr = this.isSoftwareGl ? 1 : isMobileDevice ? 1 : quality === 'yuksek' ? 1.5 : 1.0;
+    const maxDpr = this.isSoftwareGl ? 1 : isMobileDevice ? 0.9 : quality === 'yuksek' ? 1.5 : 1.0;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -423,10 +423,10 @@ export class ThreeWorldController {
         height,
       });
       this.ssrPass.output = SSRPass.OUTPUT.Default;
-      this.ssrPass.maxDistance = 0.12;
+      this.ssrPass.maxDistance = isMobileDevice ? 0.09 : 0.12;
       this.ssrPass.thickness = 0.018;
-      this.ssrPass.opacity = 0.72;
-      this.ssrPass.blur = true;
+      this.ssrPass.opacity = isMobileDevice ? 0.62 : 0.72;
+      this.ssrPass.blur = !isMobileDevice;
       this.ssrPass.distanceAttenuation = true;
       this.ssrPass.fresnel = true;
       this.ssrComposer.addPass(this.ssrPass);
@@ -437,8 +437,9 @@ export class ThreeWorldController {
       this.ssrComposer.addPass(this.motionBlurPass);
 
       // Restrained emissive bloom: bright lamps, beacons and emissive details glow softly.
+      const bloomScale = isMobileDevice ? 0.35 : 0.5;
       this.emissiveBloomPass = new UnrealBloomPass(
-        new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
+        new THREE.Vector2(Math.max(1, Math.floor(width * bloomScale)), Math.max(1, Math.floor(height * bloomScale))),
         0.42,
         0.34,
         0.82
@@ -448,7 +449,7 @@ export class ThreeWorldController {
       this.ssrOutputPass = new OutputPass();
       this.ssrComposer.addPass(this.ssrOutputPass);
       this.ssrComposer.setSize(width, height);
-      this.ssrComposer.setPixelRatio(isMobileDevice ? 0.35 : 0.5);
+      this.ssrComposer.setPixelRatio(isMobileDevice ? 0.3 : 0.5);
     }
 
     const roleDef = getRoleById(initialRoleId);
