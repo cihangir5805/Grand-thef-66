@@ -510,7 +510,54 @@ export class ThreeWorldController {
       return texture;
     };
 
+    // Lightweight terrain ambient-occlusion map from local height concavity.
+    // This is baked once at startup and adds no per-frame post-processing cost.
+    const createTerrainAoMap = (): THREE.CanvasTexture => {
+      const size = 256;
+      const sampleStep = WORLD_SIZE / (size - 1);
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Unable to create terrain AO canvas context');
+
+      const image = context.createImageData(size, size);
+      for (let py = 0; py < size; py++) {
+        const wz = (py / (size - 1)) * WORLD_SIZE;
+        for (let px = 0; px < size; px++) {
+          const wx = (px / (size - 1)) * WORLD_SIZE;
+          const center = getTerrainHeight(wx, wz);
+          const surrounding =
+            (getTerrainHeight(wx - sampleStep, wz) +
+             getTerrainHeight(wx + sampleStep, wz) +
+             getTerrainHeight(wx, wz - sampleStep) +
+             getTerrainHeight(wx, wz + sampleStep)) * 0.25;
+          const concavity = Math.max(0, surrounding - center);
+          const ao = Math.max(0.72, Math.min(1, 1 - concavity * 0.018));
+          const gray = Math.round(ao * 255);
+          const index = (py * size + px) * 4;
+          image.data[index] = gray;
+          image.data[index + 1] = gray;
+          image.data[index + 2] = gray;
+          image.data[index + 3] = 255;
+        }
+      }
+
+      context.putImageData(image, 0, 0);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.NoColorSpace;
+      texture.wrapS = THREE.ClampToEdgeWrapping;
+      texture.wrapT = THREE.ClampToEdgeWrapping;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.generateMipmaps = true;
+      texture.needsUpdate = true;
+      return texture;
+    };
+
     const terrainNormalMap = createTerrainNormalMap();
+    const terrainRoughnessMap = createTerrainRoughnessMap();
+    const terrainAoMap = createTerrainAoMap();
     const terrainRoughnessMap = createTerrainRoughnessMap();
     const segs = 96;
     const terrainGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, segs, segs);
@@ -559,6 +606,7 @@ export class ThreeWorldController {
     }
 
     terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    terrainGeo.setAttribute('uv2', terrainGeo.attributes.uv.clone());
     terrainGeo.computeVertexNormals();
 
     const terrainMesh = new THREE.Mesh(
@@ -567,6 +615,8 @@ export class ThreeWorldController {
         vertexColors: true,
         roughness: 0.9,
         roughnessMap: terrainRoughnessMap,
+        aoMap: terrainAoMap,
+        aoMapIntensity: 0.55,
         metalness: 0.04,
         normalMap: terrainNormalMap,
         normalScale: new THREE.Vector2(0.42, 0.42),
