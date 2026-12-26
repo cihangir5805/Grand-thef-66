@@ -464,7 +464,54 @@ export class ThreeWorldController {
       return texture;
     };
 
+    // Compact procedural roughness map: grayscale values control PBR micro-surface response.
+    // Generated from the existing surface classifier; no extra geometry or runtime dependency.
+    const createTerrainRoughnessMap = (): THREE.CanvasTexture => {
+      const size = 256;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Unable to create terrain roughness-map canvas context');
+
+      const image = context.createImageData(size, size);
+      for (let py = 0; py < size; py++) {
+        const wz = (py / (size - 1)) * WORLD_SIZE;
+        for (let px = 0; px < size; px++) {
+          const wx = (px / (size - 1)) * WORLD_SIZE;
+          const surface = getTerrainSurface(wx, wz);
+          const base =
+            surface === 'water' ? 0.2 :
+            surface === 'asphalt' ? 0.74 :
+            surface === 'runway' ? 0.82 :
+            surface === 'dirt' ? 0.94 :
+            surface === 'rock' ? 0.88 : 0.91;
+          // Subtle deterministic grain prevents broad surfaces from looking uniformly plastic.
+          const grain = (fractalNoise2D(wx * 0.018 + 7.3, wz * 0.018 - 11.9, 2) - 0.5) * 0.08;
+          const value = Math.max(0, Math.min(1, base + grain));
+          const gray = Math.round(value * 255);
+          const index = (py * size + px) * 4;
+          image.data[index] = gray;
+          image.data[index + 1] = gray;
+          image.data[index + 2] = gray;
+          image.data[index + 3] = 255;
+        }
+      }
+
+      context.putImageData(image, 0, 0);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.NoColorSpace;
+      texture.wrapS = THREE.ClampToEdgeWrapping;
+      texture.wrapT = THREE.ClampToEdgeWrapping;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.generateMipmaps = true;
+      texture.needsUpdate = true;
+      return texture;
+    };
+
     const terrainNormalMap = createTerrainNormalMap();
+    const terrainRoughnessMap = createTerrainRoughnessMap();
     const segs = 96;
     const terrainGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, segs, segs);
     terrainGeo.rotateX(-Math.PI * 0.5);
@@ -519,6 +566,7 @@ export class ThreeWorldController {
       new THREE.MeshStandardMaterial({
         vertexColors: true,
         roughness: 0.9,
+        roughnessMap: terrainRoughnessMap,
         metalness: 0.04,
         normalMap: terrainNormalMap,
         normalScale: new THREE.Vector2(0.42, 0.42),
