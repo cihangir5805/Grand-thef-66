@@ -289,7 +289,7 @@ function valueNoise2D(x: number, y: number): number {
   return top + (bottom - top) * ty;
 }
 
-function fractalNoise2D(x: number, y: number, octaves = 4): number {
+export function fractalNoise2D(x: number, y: number, octaves = 4): number {
   let amplitude = 0.5;
   let frequency = 1;
   let total = 0;
