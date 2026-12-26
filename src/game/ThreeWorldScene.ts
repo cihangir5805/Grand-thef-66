@@ -620,7 +620,6 @@ export class ThreeWorldController {
     const terrainNormalMap = createTerrainNormalMap();
     const terrainRoughnessMap = createTerrainRoughnessMap();
     const terrainAoMap = createTerrainAoMap();
-    const terrainRoughnessMap = createTerrainRoughnessMap();
     const segs = 96;
     const terrainGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, segs, segs);
     terrainGeo.rotateX(-Math.PI * 0.5);
